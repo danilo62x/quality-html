@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Treinamentos — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const FOCUS_STATES = ['vencido', 'pendente', 'a-vencer', 'em-dia'];
+    let focusState = 'vencido';
+    let roleFilter = 'todos';
+
+    function trainingMatrix(roles, trainings, people, now) {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const head = trainings.map(function (training) {
+        return '<th class="px-3 py-3 align-bottom"><span class="block max-w-[7.5rem] text-xs leading-tight font-medium text-muted">' + esc(training.name) + '</span>' +
+          '<span class="mt-1 block text-[11px] text-muted opacity-70">' + t('trainings.validity', { count: training.validMonths }) + '</span></th>';
+      }).join('');
+
+      const rows = roles.map(function (role) {
+        const headcount = Query.peopleOfRole(people, role.id).length;
+        const cells = trainings.map(function (training) {
+          const cell = Query.matrixCell(people, training, role.id, now);
+          const state = Query.cellState(cell);
+          if (!cell.required) {
+            return '<td class="px-3 py-3 text-center align-middle"><span class="text-xs text-muted opacity-50">—</span></td>';
+          }
+          return '<td class="px-3 py-3 align-middle"><div class="flex w-full flex-col items-center gap-0.5 rounded-lg px-2 py-2 text-xs font-medium ' + (state ? UI.TRAINING_CELL_CLASS[state] : '') + '">' +
+            '<span class="flex items-center gap-1">' + (state ? icon(UI.TRAINING_ICON[state], { size: 12, strokeWidth: 2.2 }) : '') + cell.emDia + '/' + cell.total + '</span>' +
+            (cell.vencido > 0 || cell.pendente > 0 ? '<span class="text-[10px] opacity-80">' + (cell.vencido > 0 ? t('trainings.expiredShort', { count: cell.vencido }) : t('trainings.missingShort', { count: cell.pendente })) + '</span>' : '') +
+            '</div></td>';
+        }).join('');
+        return '<tr class="border-b border-themed last:border-0"><th scope="row" class="sticky left-0 z-10 px-4 py-3 text-left align-top" style="background-color:var(--tx-card-bg)">' +
+          '<span class="block text-sm font-medium text-heading">' + esc(role.name) + '</span>' +
+          '<span class="mt-0.5 block text-xs text-muted">' + t('trainings.headcount', { count: headcount }) + '</span></th>' + cells + '</tr>';
+      }).join('');
+
+      const legend = ['em-dia', 'a-vencer', 'vencido', 'pendente'].map(function (state) {
+        return '<span class="inline-flex items-center gap-1.5"><span class="flex h-5 w-5 items-center justify-center rounded ' + UI.TRAINING_CELL_CLASS[state] + '">' + icon(UI.TRAINING_ICON[state], { size: 11, strokeWidth: 2.2 }) + '</span>' + t('trainingStates.' + state) + '</span>';
+      }).join('');
+
+      return '<div class="surface-card overflow-hidden rounded-2xl border border-themed"><div class="overflow-x-auto">' +
+        '<table class="w-full min-w-[720px] border-collapse text-left text-sm"><thead><tr class="border-b border-themed">' +
+        '<th class="sticky left-0 z-10 px-4 py-3 text-xs font-semibold text-muted uppercase" style="background-color:var(--tx-card-bg)">' + t('trainings.role') + '</th>' + head + '</tr></thead>' +
+        '<tbody>' + rows + '</tbody></table></div>' +
+        '<div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-themed px-4 py-3 text-xs text-muted">' +
+        '<span class="font-medium text-body">' + t('trainings.legend') + '</span>' + legend + '</div></div>';
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('trainings.pageTitle'));
+
+      const st = QU.get();
+      const now = new Date();
+      const tally = Query.trainingTally(st.people, st.trainings, now);
+
+      const allRows = [];
+      Query.personTrainingRows(st.people, st.trainings, now).forEach(function (row) {
+        if (roleFilter !== 'todos' && row.person.roleId !== roleFilter) return;
+        row.cells.forEach(function (cell) {
+          if (focusState !== 'todos' && cell.state !== focusState) return;
+          allRows.push({ personId: row.person.id, trainingId: cell.trainingId, state: cell.state, expiresAt: cell.expiresAt, doneAt: cell.doneAt });
+        });
+      });
+      const order = { vencido: 0, pendente: 1, 'a-vencer': 2, 'em-dia': 3 };
+      allRows.sort(function (a, b) { return order[a.state] - order[b.state] || (a.expiresAt || '').localeCompare(b.expiresAt || ''); });
+
+      const header = UI.pageHeader({
+        title: t('trainings.pageTitle'),
+        subtitle: t('trainings.pageSubtitle'),
+        crumbs: [{ label: t('brand'), href: 'app.html', icon: 'shield-check' }, { label: t('trainings.pageTitle') }],
+      });
+
+      const kpis = '<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">' +
+        UI.kpiCard({ title: t('trainingStates.em-dia'), value: tally.emDia, icon: 'check-circle', accent: 'success' }) +
+        UI.kpiCard({ title: t('trainingStates.a-vencer'), value: tally.aVencer, icon: 'clock', accent: 'warning' }) +
+        UI.kpiCard({ title: t('trainingStates.vencido'), value: tally.vencido, icon: 'alert-triangle', accent: tally.vencido > 0 ? 'error' : 'success' }) +
+        UI.kpiCard({ title: t('trainingStates.pendente'), value: tally.pendente, icon: 'user-x', accent: 'brand', hint: t('trainings.pendingHint') }) +
+        '</div>';
+
+      const matrixSection = '<section class="mt-6"><div class="mb-3 flex flex-wrap items-center justify-between gap-2"><div>' +
+        '<h2 class="text-base font-semibold text-heading">' + t('trainings.matrixTitle') + '</h2><p class="mt-0.5 text-xs text-muted">' + t('trainings.matrixHint') + '</p></div>' +
+        '<span class="text-xs text-muted">' + t('trainings.scrollHint') + '</span></div>' + trainingMatrix(st.roles, st.trainings, st.people, now) + '</section>';
+
+      const roleOptions = [{ value: 'todos', label: t('common.all') }].concat(st.roles.map(function (r) { return { value: String(r.id), label: r.name }; }));
+      const stateOptions = [{ value: 'todos', label: t('common.all') }].concat(FOCUS_STATES.map(function (s) { return { value: s, label: t('trainingStates.' + s) }; }));
+
+      let listBody;
+      if (allRows.length === 0) {
+        listBody = '<div class="surface-card rounded-2xl border">' + UI.emptyState({
+          icon: 'graduation', title: t('trainings.emptyTitle'), description: t('trainings.emptyDesc'),
+          action: '<button type="button" id="trainings-clear" class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white">' + t('common.clearFilters') + '</button>',
+        }) + '</div>';
+      } else {
+        const tbody = allRows.slice(0, 40).map(function (row) {
+          const person = st.people.find(function (p) { return p.id === row.personId; });
+          const training = Query.trainingById(st.trainings, row.trainingId);
+          if (!person || !training) return '';
+          return '<tr class="border-b border-themed last:border-0 hover:bg-gray-50 dark:hover:bg-white/5">' +
+            '<td class="px-5 py-3"><span class="flex items-center gap-2.5">' + UI.avatar(person.avatar, person.name, 'sm') +
+            '<span class="min-w-0"><span class="block truncate text-sm font-medium text-heading">' + esc(person.name) + '</span>' +
+            '<span class="block truncate text-xs text-muted">' + esc((Query.roleById(st.roles, person.roleId) || {}).name || '—') + '</span></span></span></td>' +
+            '<td class="px-5 py-3"><span class="block max-w-xs text-sm text-body">' + esc(training.name) + '</span>' +
+            '<span class="mt-0.5 block text-xs text-muted">' + t('trainings.validity', { count: training.validMonths }) + '</span></td>' +
+            '<td class="px-5 py-3 text-muted">' + (row.doneAt ? UI.fmtDate(row.doneAt) : '—') + '</td>' +
+            '<td class="px-5 py-3 text-muted">' + (row.expiresAt ? UI.fmtDate(row.expiresAt) : '—') + '</td>' +
+            '<td class="px-5 py-3">' + UI.trainingStatePill(row.state) + '</td>' +
+            '<td class="px-5 py-3 text-right"><button type="button" data-register="' + person.id + '" data-training="' + training.id + '" class="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:text-heading">' +
+            icon('graduation', { size: 13 }) + (row.state === 'pendente' ? t('trainings.register') : t('trainings.renew')) + '</button></td></tr>';
+        }).join('');
+
+        listBody = '<div class="surface-card overflow-hidden rounded-2xl border"><div class="overflow-x-auto"><table class="w-full min-w-[820px] text-left text-sm"><thead>' +
+          '<tr class="border-b border-themed text-xs text-muted uppercase">' +
+          '<th class="px-5 py-3 font-medium">' + t('trainings.person') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('trainings.training') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('trainings.doneAt') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('trainings.expiresAt') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('common.status') + '</th>' +
+          '<th class="px-5 py-3 text-right font-medium">' + t('common.actions') + '</th></tr></thead>' +
+          '<tbody>' + tbody + '</tbody></table></div>' +
+          (allRows.length > 40 ? '<p class="border-t border-themed px-5 py-3 text-xs text-muted">' + t('trainings.moreRows', { count: allRows.length - 40 }) + '</p>' : '') + '</div>';
+      }
+
+      const listSection = '<section class="mt-8"><div class="mb-4 flex flex-wrap items-end justify-between gap-3"><div>' +
+        '<h2 class="text-base font-semibold text-heading">' + t('trainings.listTitle') + '</h2><p class="mt-0.5 text-xs text-muted">' + t('trainings.listHint') + '</p></div>' +
+        '<div class="flex flex-wrap items-center gap-3">' +
+        UI.filterSelect({ name: 'role', label: t('trainings.role'), value: String(roleFilter), options: roleOptions }) +
+        UI.filterSelect({ name: 'focus', label: t('common.status'), value: focusState, options: stateOptions }) +
+        '</div></div>' + listBody + '</section>';
+
+      document.getElementById('page').innerHTML = header + kpis + matrixSection + listSection;
+
+      document.querySelectorAll('[data-filter]').forEach(function (select) {
+        select.addEventListener('change', function () {
+          const name = select.getAttribute('data-filter');
+          if (name === 'role') roleFilter = select.value === 'todos' ? 'todos' : Number(select.value);
+          else if (name === 'focus') focusState = select.value;
+          window.renderPage();
+        });
+      });
+      const clearBtn = document.getElementById('trainings-clear');
+      if (clearBtn) clearBtn.addEventListener('click', function () { focusState = 'todos'; roleFilter = 'todos'; window.renderPage(); });
+
+      document.querySelectorAll('[data-register]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const personId = Number(btn.getAttribute('data-register'));
+          const trainingId = Number(btn.getAttribute('data-training'));
+          const person = st.people.find(function (p) { return p.id === personId; });
+          QU.registerTraining(personId, trainingId, new Date().toISOString());
+          UI.notify(t('trainings.registered', { name: person ? person.name : '' }), 'success');
+          window.renderPage();
+        });
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

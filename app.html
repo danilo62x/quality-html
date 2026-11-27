@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Visão geral — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.49.1/dist/apexcharts.min.js"></script>
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let charts = [];
+    const STATUS_COLOR = { aberta: '#f04438', 'em-analise': '#f79009', 'em-acao': '#465fff', 'aguardando-eficacia': '#98a2b3', encerrada: '#12b76a' };
+
+    window.onThemeChange = function () { window.renderPage(); };
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      UI.setTitle(t('dashboard.title'));
+
+      charts.forEach(function (c) { try { c.destroy(); } catch (_) {} });
+      charts = [];
+
+      const st = QU.get();
+      const now = new Date();
+
+      const open = Query.openNcs(st.ncs);
+      const late = Query.lateActionCount(st.ncs, now);
+      const monthAudits = Query.auditsInMonth(st.audits, now);
+      const onTarget = Query.onTargetCount(st.indicators);
+      const targetPct = st.indicators.length === 0 ? 0 : Math.round((onTarget / st.indicators.length) * 100);
+
+      const byProcess = Query.ncsByProcess(st.ncs, st.processes);
+      const byStatus = Query.countByStatus(st.ncs);
+      const upcoming = Query.pendingActions(st.ncs, now).slice(0, 6);
+      const review = Query.docsToReview(st.docs, now).slice(0, 5);
+      const nextAudits = Query.auditsPlannedAhead(st.audits, now).slice(0, 3);
+
+      const header = UI.pageHeader({ title: t('dashboard.title'), subtitle: t('dashboard.subtitle') });
+
+      const kpis =
+        '<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">' +
+        UI.kpiCard({ title: t('dashboard.openNcs'), value: open.length, icon: 'alert-triangle', accent: 'error', hint: t('dashboard.openNcsHint', { count: st.ncs.length }) }) +
+        UI.kpiCard({ title: t('dashboard.lateActions'), value: late, icon: 'clock', accent: late > 0 ? 'warning' : 'success', hint: t('dashboard.lateActionsHint') }) +
+        UI.kpiCard({ title: t('dashboard.monthAudits'), value: monthAudits.length, icon: 'clipboard-check', accent: 'brand', hint: t('dashboard.monthAuditsHint', { count: st.audits.filter(function (a) { return a.doneAt === null; }).length }) }) +
+        UI.kpiCard({ title: t('dashboard.onTarget'), value: targetPct + '%', icon: 'target', accent: targetPct >= 70 ? 'success' : 'warning', hint: t('dashboard.onTargetHint', { hit: onTarget, total: st.indicators.length }) }) +
+        '</div>';
+
+      const chartsRow =
+        '<div class="mt-6 grid gap-6 xl:grid-cols-3">' +
+        '<section class="surface-card min-w-0 rounded-2xl border p-5 xl:col-span-2">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2"><div><h2 class="text-base font-semibold text-heading">' + t('dashboard.byProcess') + '</h2>' +
+        '<p class="mt-0.5 text-xs text-muted">' + t('dashboard.byProcessHint') + '</p></div>' +
+        '<a href="app-ncs.html" class="text-sm font-medium text-brand-500 hover:text-brand-600">' + t('common.viewAll') + '</a></div>' +
+        '<div class="-mx-2 mt-4"><div id="process-chart"></div></div></section>' +
+        '<section class="surface-card min-w-0 rounded-2xl border p-5">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('dashboard.byStatus') + '</h2>' +
+        '<p class="mt-0.5 text-xs text-muted">' + t('dashboard.byStatusHint') + '</p>' +
+        '<div class="-mx-2 mt-4"><div id="status-chart"></div></div></section></div>';
+
+      const upcomingList = upcoming.length
+        ? '<ul class="divide-y divide-themed">' + upcoming.map(function (row) {
+            const owner = Query.personById(st.people, row.action.ownerId);
+            return '<li><a href="app-nc.html?id=' + row.nc.id + '" class="flex items-start gap-3 px-5 py-3.5 transition hover:bg-gray-50 dark:hover:bg-white/5">' +
+              '<span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ' + (row.late ? 'bg-error-50 text-error-500 dark:bg-error-500/15' : 'bg-brand-50 text-brand-500 dark:bg-brand-500/15') + '">' +
+              icon(row.late ? 'alert-triangle' : 'clock', { size: 18 }) + '</span>' +
+              '<div class="min-w-0 flex-1"><p class="truncate text-sm font-medium text-heading">' + UI.esc(row.action.what) + '</p>' +
+              '<p class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">' +
+              '<span class="font-semibold text-brand-500">' + UI.esc(row.nc.code) + '</span>' +
+              '<span class="inline-flex items-center gap-1.5">' + UI.avatar(owner && owner.avatar, owner && owner.name, 'xs') + UI.esc(owner ? owner.name : '—') + '</span>' +
+              '<span>' + UI.fmtDate(row.action.dueAt) + '</span></p></div>' +
+              '<span class="shrink-0 text-xs font-medium ' + (row.late ? 'text-error-500' : 'text-muted') + '">' +
+              (row.late ? t('actions.lateBy', { count: -row.daysLeft }) : row.daysLeft === 0 ? t('actions.dueToday') : t('actions.daysLeft', { count: row.daysLeft })) +
+              '</span></a></li>';
+          }).join('') + '</ul>'
+        : UI.emptyState({ icon: 'check-circle', title: t('dashboard.noActions'), description: t('dashboard.noActionsDesc') });
+
+      const reviewList = review.length
+        ? '<ul class="divide-y divide-themed">' + review.map(function (doc) {
+            const left = Query.docReviewDays(doc, now);
+            return '<li class="flex items-start gap-3 px-5 py-3.5">' +
+              '<span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-warning-50 text-warning-600 dark:bg-warning-500/15">' + icon('file-text', { size: 18 }) + '</span>' +
+              '<div class="min-w-0 flex-1"><p class="truncate text-sm font-medium text-heading"><span class="text-brand-500">' + UI.esc(doc.code) + '</span> · ' + UI.esc(doc.title) + '</p>' +
+              '<p class="mt-0.5 text-xs text-muted">' + (left < 0 ? t('docs.overdueBy', { count: -left }) : t('docs.dueIn', { count: left })) + '</p></div>' +
+              UI.reviewStatePill(Query.docReviewState(doc, now)) + '</li>';
+          }).join('') + '</ul>'
+        : UI.emptyState({ icon: 'file-check', title: t('dashboard.noReview'), description: t('dashboard.noReviewDesc') });
+
+      const listsRow =
+        '<div class="mt-6 grid gap-6 xl:grid-cols-2">' +
+        '<section class="surface-card min-w-0 rounded-2xl border">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-themed px-5 py-4"><h2 class="text-base font-semibold text-heading">' + t('dashboard.upcoming') + '</h2>' +
+        '<span class="text-xs text-muted">' + t('dashboard.upcomingHint') + '</span></div>' + upcomingList + '</section>' +
+        '<section class="surface-card min-w-0 rounded-2xl border">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-themed px-5 py-4"><h2 class="text-base font-semibold text-heading">' + t('dashboard.toReview') + '</h2>' +
+        '<a href="app-documentos.html" class="text-sm font-medium text-brand-500 hover:text-brand-600">' + t('common.viewAll') + '</a></div>' + reviewList + '</section></div>';
+
+      const recentNcs = Query.openNcs(st.ncs).slice().sort(function (a, b) { return a.openedAt < b.openedAt ? 1 : -1; }).slice(0, 5);
+      const recentList = '<ul class="divide-y divide-themed">' + recentNcs.map(function (nc) {
+        const process = Query.processById(st.processes, nc.processId);
+        return '<li><a href="app-nc.html?id=' + nc.id + '" class="flex flex-wrap items-center gap-3 px-5 py-3.5 transition hover:bg-gray-50 dark:hover:bg-white/5">' +
+          '<div class="min-w-0 flex-1"><p class="truncate text-sm font-medium text-heading">' + UI.esc(nc.title) + '</p>' +
+          '<p class="mt-0.5 text-xs text-muted"><span class="font-semibold text-brand-500">' + UI.esc(nc.code) + '</span> · ' + (process ? UI.esc(process.name) : '—') + ' · ' + UI.fmtDate(nc.openedAt) + '</p></div>' +
+          UI.severityPill(nc.severity) + UI.ncStatusPill(nc.status) + '</a></li>';
+      }).join('') + '</ul>';
+
+      const nextAuditsList = nextAudits.length
+        ? '<ul class="divide-y divide-themed">' + nextAudits.map(function (audit) {
+            return '<li class="flex items-start gap-3 px-5 py-3.5">' +
+              '<span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15">' + icon('calendar', { size: 18 }) + '</span>' +
+              '<div class="min-w-0 flex-1"><p class="truncate text-sm font-medium text-heading"><span class="text-brand-500">' + UI.esc(audit.code) + '</span> · ' + UI.esc(audit.standard) + '</p>' +
+              '<p class="mt-0.5 truncate text-xs text-muted">' + UI.esc(audit.scope) + '</p></div>' +
+              '<span class="shrink-0 text-xs text-muted">' + UI.fmtDate(audit.plannedFor) + '</span></li>';
+          }).join('') + '</ul>'
+        : UI.emptyState({ icon: 'clipboard-check', title: t('dashboard.noAudits'), description: t('dashboard.noAuditsDesc') });
+
+      const bottomRow =
+        '<div class="mt-6 grid gap-6 xl:grid-cols-2">' +
+        '<section class="surface-card min-w-0 rounded-2xl border">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-themed px-5 py-4"><h2 class="text-base font-semibold text-heading">' + t('dashboard.recentNcs') + '</h2>' +
+        '<a href="app-ncs.html" class="text-sm font-medium text-brand-500 hover:text-brand-600">' + t('common.viewAll') + '</a></div>' + recentList + '</section>' +
+        '<section class="surface-card min-w-0 rounded-2xl border">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-themed px-5 py-4"><h2 class="text-base font-semibold text-heading">' + t('dashboard.nextAudits') + '</h2>' +
+        '<a href="app-auditorias.html" class="text-sm font-medium text-brand-500 hover:text-brand-600">' + t('common.viewAll') + '</a></div>' + nextAuditsList + '</section></div>';
+
+      document.getElementById('page').innerHTML = header + kpis + chartsRow + listsRow + bottomRow;
+
+      const processEl = document.getElementById('process-chart');
+      const processInstance = UI.chart(processEl, {
+        type: 'bar',
+        height: 340,
+        series: [
+          { name: t('dashboard.seriesOpen'), data: byProcess.map(function (r) { return r.open; }) },
+          { name: t('dashboard.seriesClosed'), data: byProcess.map(function (r) { return r.total - r.open; }) },
+        ],
+        options: {
+          chart: { type: 'bar', stacked: true },
+          plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '60%' } },
+          colors: ['#f04438', '#12b76a'],
+          xaxis: { categories: byProcess.map(function (r) { return (Query.processById(st.processes, r.processId) || {}).name || '—'; }) },
+          legend: { show: true, position: 'top', horizontalAlign: 'left' },
+        },
+      });
+      if (processInstance) charts.push(processInstance);
+
+      const statusEl = document.getElementById('status-chart');
+      const statusInstance = UI.chart(statusEl, {
+        type: 'donut',
+        height: 320,
+        series: Query.NC_FLOW.map(function (s) { return byStatus[s]; }),
+        options: {
+          chart: { type: 'donut' },
+          labels: Query.NC_FLOW.map(function (s) { return t('ncStatuses.' + s); }),
+          colors: Query.NC_FLOW.map(function (s) { return STATUS_COLOR[s]; }),
+          legend: { show: true, position: 'bottom' },
+          plotOptions: { pie: { donut: { size: '68%' } } },
+        },
+      });
+      if (statusInstance) charts.push(statusInstance);
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

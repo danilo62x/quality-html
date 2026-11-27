@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Indicadores — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.49.1/dist/apexcharts.min.js"></script>
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const INDICATOR_STATES = ['na-meta', 'atencao', 'fora'];
+    const STATE_COLOR = { 'na-meta': '#12b76a', atencao: '#f79009', fora: '#f04438' };
+    let indicatorState = 'todos';
+    let indicatorDirection = 'todos';
+    let measuringId = null;
+    let charts = [];
+
+    window.onThemeChange = function () { window.renderPage(); };
+
+    function openMeasureDialog(indicator) {
+      const t = UI.t, icon = UI.icon, control = UI.control;
+      let month = Query.monthKeyOf(new Date().toISOString());
+      const lastPoint = indicator.series[indicator.series.length - 1];
+
+      const body =
+        '<div class="grid gap-4 sm:grid-cols-2">' +
+        UI.field(t('indicators.month'), 'measure-month', '<input id="measure-month" type="month" value="' + month + '" class="' + control + '"/>') +
+        UI.field(t('indicators.value', { unit: indicator.unit }), 'measure-value', '<input id="measure-value" type="text" inputmode="decimal" value="' + (lastPoint ? lastPoint.value : '') + '" class="' + control + '"/>') +
+        '</div><div id="measure-value-error"></div>' +
+        '<div class="mt-4 rounded-xl border border-themed p-4"><p class="text-xs text-muted">' +
+        t('indicators.goalWithDirection', { goal: UI.fmtIndicator(indicator.goal, indicator.unit), direction: t('directions.' + indicator.direction) }) + '</p>' +
+        '<p id="measure-preview" class="mt-2"></p></div>';
+
+      function refreshPreview(api) {
+        const raw = api.$('#measure-value').value.replace(',', '.');
+        const parsed = Number(raw);
+        const invalid = raw.trim() === '' || Number.isNaN(parsed);
+        const preview = api.$('#measure-preview');
+        if (invalid) { preview.innerHTML = ''; return; }
+        const state = Query.indicatorStateOf(indicator.direction, indicator.goal, parsed);
+        const tone = state === 'na-meta' ? 'text-success-600' : state === 'atencao' ? 'text-warning-600' : 'text-error-500';
+        preview.innerHTML = '<span class="inline-flex items-center gap-2 text-sm font-medium ' + tone + '">' +
+          icon(state === 'na-meta' ? 'check-circle' : state === 'atencao' ? 'clock' : 'alert-triangle', { size: 16 }) +
+          t('indicators.preview', { state: t('indicatorStates.' + state) }) + '</span>';
+      }
+
+      UI.mountDialog({
+        title: t('indicators.measureTitle'),
+        subtitle: indicator.name,
+        body,
+        footer: UI.cancelButton() + '<button type="button" id="measure-save" class="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-600">' + t('common.save') + '</button>',
+        onMount(api) {
+          refreshPreview(api);
+          api.$('#measure-value').addEventListener('input', function () { refreshPreview(api); });
+          api.$('#measure-save').addEventListener('click', function () {
+            const raw = api.$('#measure-value').value.replace(',', '.');
+            const parsed = Number(raw);
+            if (raw.trim() === '' || Number.isNaN(parsed)) {
+              api.$('#measure-value-error').innerHTML = UI.errorBox(t('validation.number'));
+              return;
+            }
+            QU.addMeasure(indicator.id, api.$('#measure-month').value, parsed);
+            UI.notify(t('indicators.measured', { name: indicator.name, value: UI.fmtIndicator(parsed, indicator.unit) }), 'success');
+            UI.closeDialog();
+            window.renderPage();
+          });
+        },
+      });
+    }
+
+    function indicatorCard(indicator, process) {
+      const t = UI.t, icon = UI.icon;
+      const value = Query.lastValue(indicator);
+      const state = Query.indicatorState(indicator);
+      const trend = Query.indicatorTrend(indicator);
+      const trendIcon = trend.direction === 'sobe' ? 'trending-up' : trend.direction === 'desce' ? 'trending-down' : 'minus';
+      const trendTone = trend.improving === null ? 'text-muted' : trend.improving ? 'text-success-600' : 'text-error-500';
+      const chartId = 'indicator-chart-' + indicator.id;
+
+      return '<article class="surface-card flex flex-col rounded-2xl border border-themed p-5 shadow-theme-sm">' +
+        '<div class="flex flex-wrap items-start justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-semibold text-heading">' + UI.esc(indicator.name) + '</h3>' +
+        (process ? '<p class="mt-0.5 flex items-center gap-1.5 text-xs text-muted">' + icon(process.icon, { size: 12 }) + UI.esc(process.name) + '</p>' : '') + '</div>' +
+        (state ? UI.indicatorStatePill(state) : '') + '</div>' +
+        '<div class="mt-4 flex flex-wrap items-end gap-x-6 gap-y-2">' +
+        '<div><p class="text-xs text-muted">' + t('indicators.current') + '</p><p class="text-title-sm font-bold text-heading">' + (value === null ? '—' : UI.fmtIndicator(value, indicator.unit)) + '</p></div>' +
+        '<div><p class="text-xs text-muted">' + t('indicators.goal') + '</p><p class="text-lg font-semibold text-body">' + UI.fmtIndicator(indicator.goal, indicator.unit) + '</p></div>' +
+        '<div class="ml-auto text-right"><p class="text-xs text-muted">' + t('indicators.trend', { count: trend.months }) + '</p>' +
+        '<p class="inline-flex items-center gap-1 text-sm font-medium ' + trendTone + '">' + icon(trendIcon, { size: 14, strokeWidth: 2.2 }) +
+        (trend.direction === 'estavel' ? t('indicators.stable') : UI.fmtIndicator(Math.abs(trend.delta), indicator.unit)) + '</p></div></div>' +
+        '<p class="mt-2 text-xs text-muted">' + (trend.improving === null ? t('indicators.trendFlat') : trend.improving ? t('indicators.trendGood') : t('indicators.trendBad')) + '</p>' +
+        '<div class="mt-3">' + UI.directionBadge(indicator.direction) + '</div>' +
+        '<div class="-mx-2 mt-2"><div id="' + chartId + '"></div></div>' +
+        '<button type="button" data-measure="' + indicator.id + '" class="focus-ring mt-auto inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:text-heading">' +
+        icon('plus-circle', { size: 14 }) + t('indicators.measure') + '</button></article>';
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      UI.setTitle(t('indicators.pageTitle'));
+
+      charts.forEach(function (c) { try { c.destroy(); } catch (_) {} });
+      charts = [];
+
+      const st = QU.get();
+      const filters = Filters.get();
+      const processId = filters.processId;
+
+      const rows = st.indicators.filter(function (i) {
+        if (processId !== 'todos' && i.processId !== processId) return false;
+        if (indicatorState !== 'todos' && Query.indicatorState(i) !== indicatorState) return false;
+        if (indicatorDirection !== 'todos' && i.direction !== indicatorDirection) return false;
+        return true;
+      });
+
+      const onTarget = Query.onTargetCount(st.indicators);
+      const worsening = st.indicators.filter(function (i) { return Query.indicatorTrend(i).improving === false; }).length;
+      const off = st.indicators.filter(function (i) { return Query.indicatorState(i) === 'fora'; }).length;
+      const lastMonth = st.indicators[0] ? st.indicators[0].series[st.indicators[0].series.length - 1].month : null;
+
+      const header = UI.pageHeader({
+        title: t('indicators.pageTitle'),
+        subtitle: t('indicators.pageSubtitle'),
+        crumbs: [{ label: t('brand'), href: 'app.html', icon: 'shield-check' }, { label: t('indicators.pageTitle') }],
+      });
+
+      const kpis = '<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">' +
+        UI.kpiCard({ title: t('indicators.kpiOnTarget'), value: onTarget + '/' + st.indicators.length, icon: 'target', accent: 'success' }) +
+        UI.kpiCard({ title: t('indicators.kpiOff'), value: off, icon: 'alert-triangle', accent: off > 0 ? 'error' : 'success' }) +
+        UI.kpiCard({ title: t('indicators.kpiWorsening'), value: worsening, icon: 'trending-down', accent: 'warning', hint: t('indicators.kpiWorseningHint') }) +
+        UI.kpiCard({ title: t('indicators.kpiMonth'), value: lastMonth ? UI.fmtMonthLong(lastMonth) : '—', icon: 'calendar', accent: 'brand', hint: t('indicators.kpiMonthHint') }) +
+        '</div>';
+
+      const processOptions = [{ value: 'todos', label: t('common.all') }].concat(st.processes.map(function (p) { return { value: String(p.id), label: p.name }; }));
+      const stateOptions = [{ value: 'todos', label: t('common.all') }].concat(INDICATOR_STATES.map(function (s) { return { value: s, label: t('indicatorStates.' + s) }; }));
+      const directionOptions = [{ value: 'todos', label: t('common.all') }, { value: 'maior-melhor', label: t('directions.maior-melhor') }, { value: 'menor-melhor', label: t('directions.menor-melhor') }];
+
+      const filterBar = UI.filterBar({
+        children: UI.filterSelect({ name: 'processId', label: t('ncs.process'), value: String(processId), options: processOptions }) +
+          UI.filterSelect({ name: 'state', label: t('common.status'), value: indicatorState, options: stateOptions }) +
+          UI.filterSelect({ name: 'direction', label: t('indicators.direction'), value: indicatorDirection, options: directionOptions }),
+      });
+
+      const rule = '<p class="mb-5 flex items-start gap-2 rounded-xl border border-dashed border-themed p-3 text-xs text-muted">' + icon('info', { size: 14, className: 'mt-0.5 shrink-0 text-brand-500' }) + t('indicators.directionRule') + '</p>';
+
+      let grid;
+      if (rows.length === 0) {
+        grid = '<div class="surface-card rounded-2xl border">' + UI.emptyState({
+          icon: 'target', title: t('indicators.emptyTitle'), description: t('indicators.emptyDesc'),
+          action: '<button type="button" id="indicators-clear" class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white">' + t('common.clearFilters') + '</button>',
+        }) + '</div>';
+      } else {
+        grid = '<div class="grid gap-6 lg:grid-cols-2 2xl:grid-cols-3">' + rows.map(function (indicator) {
+          return indicatorCard(indicator, Query.processById(st.processes, indicator.processId));
+        }).join('') + '</div>';
+      }
+
+      document.getElementById('page').innerHTML = header + kpis + '<div class="mt-6">' + filterBar + '</div>' + rule + grid;
+
+      rows.forEach(function (indicator) {
+        const el = document.getElementById('indicator-chart-' + indicator.id);
+        if (!el) return;
+        const color = STATE_COLOR[Query.indicatorState(indicator)] || '#465fff';
+        const instance = UI.chart(el, {
+          type: 'area',
+          height: 170,
+          series: [{ name: indicator.name, data: indicator.series.map(function (p) { return p.value; }) }],
+          options: {
+            chart: { sparkline: { enabled: false }, type: 'area' },
+            colors: [color],
+            xaxis: { categories: indicator.series.map(function (p) { return UI.fmtMonth(p.month); }), labels: { style: { fontSize: '11px' } }, axisBorder: { show: false }, axisTicks: { show: false } },
+            yaxis: { labels: { formatter: function (v) { return String(Math.round(v * 10) / 10); } } },
+            fill: { type: 'gradient', gradient: { opacityFrom: 0.35, opacityTo: 0.02 } },
+            annotations: { yaxis: [{ y: indicator.goal, borderColor: '#98a2b3', strokeDashArray: 4, label: { text: t('indicators.goalShort', { value: UI.fmtIndicator(indicator.goal, indicator.unit) }), style: { background: '#667085', color: '#fff', fontSize: '10px' } } }] },
+          },
+        });
+        if (instance) charts.push(instance);
+      });
+
+      document.querySelectorAll('[data-filter]').forEach(function (select) {
+        select.addEventListener('change', function () {
+          const name = select.getAttribute('data-filter');
+          if (name === 'processId') Filters.setProcessId(select.value === 'todos' ? 'todos' : Number(select.value));
+          else if (name === 'state') indicatorState = select.value;
+          else if (name === 'direction') indicatorDirection = select.value;
+          window.renderPage();
+        });
+      });
+      const clearBtn = document.getElementById('indicators-clear');
+      if (clearBtn) clearBtn.addEventListener('click', function () { indicatorState = 'todos'; indicatorDirection = 'todos'; Filters.setProcessId('todos'); window.renderPage(); });
+
+      document.querySelectorAll('[data-measure]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const indicator = st.indicators.find(function (i) { return i.id === Number(btn.getAttribute('data-measure')); });
+          if (indicator) openMeasureDialog(indicator);
+        });
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

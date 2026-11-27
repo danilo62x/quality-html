@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Política da qualidade — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="public">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('policy.pageTitle'));
+
+      const st = QU.get();
+      const lead = Query.personById(st.people, st.organization.qualityLeadId);
+      const policyDoc = st.docs.find(function (d) { return d.code === 'POL-01'; });
+
+      const guidelines = Data.POLICY_GUIDELINES.map(function (g, index) {
+        return '<li class="surface-card flex gap-4 rounded-2xl border p-5">' +
+          '<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-500 text-sm font-bold text-white">' + (index + 1) + '</span>' +
+          '<div class="min-w-0"><h3 class="text-sm font-semibold text-heading">' + esc(g.title) + '</h3>' +
+          '<p class="mt-1 text-sm text-muted">' + esc(g.text) + '</p></div></li>';
+      }).join('');
+
+      const objectives = st.indicators.slice(0, 8).map(function (indicator) {
+        const state = Query.indicatorState(indicator);
+        const value = Query.lastValue(indicator);
+        const process = st.processes.find(function (p) { return p.id === indicator.processId; });
+        return '<tr class="border-b border-themed last:border-0">' +
+          '<td class="py-2.5 pr-4 text-body">' + esc(indicator.name) + '</td>' +
+          '<td class="py-2.5 pr-4 text-muted">' + (process ? esc(process.name) : '—') + '</td>' +
+          '<td class="py-2.5 pr-4 text-body">' + UI.fmtIndicator(indicator.goal, indicator.unit) +
+          '<span class="ml-1 text-xs text-muted">(' + t('directions.' + indicator.direction) + ')</span></td>' +
+          '<td class="py-2.5">' + (state && value !== null ? UI.badge(UI.fmtIndicator(value, indicator.unit), state === 'na-meta' ? 'success' : state === 'atencao' ? 'warning' : 'error', { dot: true }) : '') + '</td></tr>';
+      }).join('');
+
+      document.getElementById('page').innerHTML =
+        '<div class="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">' +
+        '<header><p class="text-xs font-semibold tracking-wider text-brand-500 uppercase">' + t('policy.eyebrow') + '</p>' +
+        '<h1 class="mt-1 text-3xl font-bold text-heading sm:text-title-md">' + t('policy.pageTitle') + '</h1>' +
+        '<p class="mt-4 text-base text-muted">' + t('policy.intro') + '</p></header>' +
+
+        '<section class="surface-card mt-8 rounded-2xl border p-5">' +
+        '<div class="flex flex-wrap items-center gap-3">' +
+        UI.badge(esc(policyDoc ? policyDoc.code : 'POL-01'), 'brand', { icon: 'file-check' }) +
+        UI.badge(t('docs.version', { version: st.organization.policyVersion }), 'gray', { icon: 'tag' }) +
+        UI.badge(t('docStatuses.vigente'), 'success', { dot: true }) + '</div>' +
+        '<dl class="mt-4 grid gap-4 sm:grid-cols-3">' +
+        '<div><dt class="text-xs text-muted">' + t('policy.approvedAt') + '</dt><dd class="mt-0.5 text-sm font-medium text-heading">' + UI.fmtDate(st.organization.policyApprovedAt) + '</dd></div>' +
+        '<div><dt class="text-xs text-muted">' + t('policy.approvedBy') + '</dt><dd class="mt-0.5 text-sm font-medium text-heading">' + (lead ? esc(lead.name) : '—') + '</dd></div>' +
+        '<div><dt class="text-xs text-muted">' + t('policy.unit') + '</dt><dd class="mt-0.5 text-sm font-medium text-heading">' + esc(st.organization.unit) + '</dd></div>' +
+        '</dl></section>' +
+
+        '<section class="mt-10"><h2 class="text-lg font-semibold text-heading">' + t('policy.statementTitle') + '</h2>' +
+        '<blockquote class="mt-4 rounded-2xl border-l-4 border-brand-500 bg-brand-50/60 p-5 text-base leading-relaxed text-body dark:bg-brand-500/10">' +
+        t('policy.statement', { organization: st.organization.name }) + '</blockquote></section>' +
+
+        '<section class="mt-10"><h2 class="text-lg font-semibold text-heading">' + t('policy.guidelinesTitle') + '</h2>' +
+        '<p class="mt-2 text-sm text-muted">' + t('policy.guidelinesIntro') + '</p>' +
+        '<ol class="mt-5 space-y-4">' + guidelines + '</ol></section>' +
+
+        '<section class="mt-10"><h2 class="text-lg font-semibold text-heading">' + t('policy.objectivesTitle') + '</h2>' +
+        '<p class="mt-2 text-sm text-muted">' + t('policy.objectivesIntro') + '</p>' +
+        '<div class="mt-5 overflow-x-auto"><table class="w-full min-w-[560px] text-left text-sm"><thead>' +
+        '<tr class="border-b border-themed text-xs text-muted uppercase">' +
+        '<th class="py-2 pr-4 font-medium">' + t('policy.objective') + '</th>' +
+        '<th class="py-2 pr-4 font-medium">' + t('policy.process') + '</th>' +
+        '<th class="py-2 pr-4 font-medium">' + t('indicators.goal') + '</th>' +
+        '<th class="py-2 font-medium">' + t('common.status') + '</th></tr></thead>' +
+        '<tbody>' + objectives + '</tbody></table></div></section>' +
+
+        '<section class="surface-card mt-10 flex flex-col items-start gap-4 rounded-2xl border p-6 sm:flex-row sm:items-center">' +
+        '<span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15">' + icon('alert-circle', { size: 22 }) + '</span>' +
+        '<div class="min-w-0 flex-1"><h2 class="text-sm font-semibold text-heading">' + t('policy.reportTitle') + '</h2>' +
+        '<p class="mt-1 text-sm text-muted">' + t('policy.reportDesc') + '</p></div>' +
+        '<a href="reportar.html" class="inline-flex h-11 shrink-0 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' +
+        t('nav.report') + icon('arrow-right', { size: 16 }) + '</a></section>' +
+        '</div>';
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

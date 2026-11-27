@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Não conformidades — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const ORIGINS = ['auditoria', 'cliente', 'processo', 'fornecedor', 'publico'];
+    const PAGE_SIZE = 10;
+    let page = 1;
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('ncs.pageTitle'));
+
+      const st = QU.get();
+      const filters = Filters.get();
+      const now = new Date();
+
+      const term = filters.search.trim().toLowerCase();
+      const rows = st.ncs.filter(function (nc) {
+        if (filters.processId !== 'todos' && nc.processId !== filters.processId) return false;
+        if (filters.origin !== 'todos' && nc.origin !== filters.origin) return false;
+        if (filters.severity !== 'todos' && nc.severity !== filters.severity) return false;
+        if (filters.status !== 'todos' && nc.status !== filters.status) return false;
+        if (!term) return true;
+        return nc.code.toLowerCase().indexOf(term) !== -1 || nc.title.toLowerCase().indexOf(term) !== -1 || nc.location.toLowerCase().indexOf(term) !== -1;
+      }).sort(function (a, b) {
+        const late = Number(Query.isNcLate(b, now)) - Number(Query.isNcLate(a, now));
+        if (late !== 0) return late;
+        const sev = Query.severityRank(a.severity) - Query.severityRank(b.severity);
+        if (sev !== 0) return sev;
+        return a.openedAt < b.openedAt ? 1 : -1;
+      });
+
+      const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+      const safePage = Math.min(page, totalPages);
+      page = safePage;
+      const paged = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+      const header = UI.pageHeader({
+        title: t('ncs.pageTitle'),
+        subtitle: t('ncs.pageSubtitle'),
+        crumbs: [{ label: t('brand'), href: 'app.html', icon: 'shield-check' }, { label: t('ncs.pageTitle') }],
+        action: '<button type="button" data-action="open-nc-dialog" class="inline-flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' +
+          icon('plus', { size: 16 }) + t('ncs.open') + '</button>',
+      });
+
+      const processOptions = [{ value: 'todos', label: t('common.all') }].concat(st.processes.map(function (p) { return { value: String(p.id), label: p.name }; }));
+      const originOptions = [{ value: 'todos', label: t('common.all') }].concat(ORIGINS.map(function (o) { return { value: o, label: t('origins.' + o) }; }));
+      const severityOptions = [{ value: 'todos', label: t('common.all') }].concat(Query.SEVERITY_ORDER.map(function (s) { return { value: s, label: t('severities.' + s) }; }));
+      const statusOptions = [{ value: 'todos', label: t('common.all') }].concat(Query.NC_FLOW.map(function (s) { return { value: s, label: t('ncStatuses.' + s) }; }));
+
+      const clearBtn = Filters.activeCount() > 0
+        ? '<button type="button" id="clear-filters" class="inline-flex h-10 items-center gap-2 rounded-lg border border-themed px-3 text-sm font-medium text-body transition hover:text-heading">' +
+          icon('x', { size: 14 }) + t('common.clearFilters') + '</button>'
+        : '';
+
+      const filterBar = UI.filterBar({
+        search: true,
+        searchValue: filters.search,
+        searchPlaceholder: t('ncs.searchPlaceholder'),
+        children:
+          UI.filterSelect({ name: 'processId', label: t('ncs.process'), value: String(filters.processId), options: processOptions }) +
+          UI.filterSelect({ name: 'origin', label: t('ncs.origin'), value: filters.origin, options: originOptions }) +
+          UI.filterSelect({ name: 'severity', label: t('ncs.severity'), value: filters.severity, options: severityOptions }) +
+          UI.filterSelect({ name: 'status', label: t('common.status'), value: filters.status, options: statusOptions }),
+        action: clearBtn,
+      });
+
+      let body;
+      if (rows.length === 0) {
+        body = '<div class="surface-card rounded-2xl border">' + UI.emptyState({
+          icon: 'search',
+          title: t('ncs.emptyTitle'),
+          description: t('ncs.emptyDesc'),
+          action: '<button type="button" id="empty-clear" class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white">' + t('common.clearFilters') + '</button>',
+        }) + '</div>';
+      } else {
+        const tbody = paged.map(function (nc) {
+          const author = Query.ncAuthor(nc, st.people);
+          const late = Query.isNcLate(nc, now);
+          const lateActionsList = Query.lateActions(nc, now);
+          const left = Query.daysUntil(nc.dueAt, now);
+          return '<tr class="border-b border-themed last:border-0 hover:bg-gray-50 dark:hover:bg-white/5">' +
+            '<td class="px-5 py-3"><a href="app-nc.html?id=' + nc.id + '" class="block min-w-0">' +
+            '<span class="text-xs font-semibold text-brand-500">' + esc(nc.code) + '</span>' +
+            '<span class="mt-0.5 block max-w-xs truncate text-sm font-medium text-heading">' + esc(nc.title) + '</span>' +
+            '<span class="mt-0.5 block max-w-xs truncate text-xs text-muted">' + esc(nc.location) + '</span></a></td>' +
+            '<td class="px-5 py-3 text-muted">' + esc((Query.processById(st.processes, nc.processId) || {}).name || '—') + '</td>' +
+            '<td class="px-5 py-3">' + UI.originBadge(nc.origin) + '</td>' +
+            '<td class="px-5 py-3">' + UI.severityPill(nc.severity) + '</td>' +
+            '<td class="px-5 py-3"><div class="flex flex-col items-start gap-1.5">' + UI.ncStatusPill(nc.status) +
+            (lateActionsList.length > 0 ? UI.lateBadge(-Query.daysUntil(lateActionsList[0].dueAt, now)) : '') + '</div></td>' +
+            '<td class="px-5 py-3"><span class="text-sm ' + (late ? 'font-medium text-error-500' : 'text-body') + '">' + UI.fmtDate(nc.dueAt) + '</span>' +
+            '<span class="mt-0.5 block text-xs text-muted">' + (nc.status === 'encerrada' ? t('ncs.closed') : left < 0 ? t('ncs.overdueBy', { count: -left }) : t('ncs.dueIn', { count: left })) + '</span></td>' +
+            '<td class="px-5 py-3">' + (nc.anonymous
+              ? '<span class="inline-flex items-center gap-1.5 text-sm text-muted">' + icon('eye-off', { size: 14 }) + t('ncs.anonymous') + '</span>'
+              : '<span class="inline-flex items-center gap-2 text-sm text-body">' + UI.avatar(author && author.avatar, author && author.name, 'xs') +
+                '<span class="max-w-[9rem] truncate">' + esc(author ? author.name : '—') + '</span></span>') + '</td></tr>';
+        }).join('');
+
+        body =
+          '<p class="mb-3 text-sm text-muted">' + t('ncs.count', { count: rows.length }) + '</p>' +
+          '<div class="surface-card overflow-hidden rounded-2xl border"><div class="overflow-x-auto"><table class="w-full min-w-[900px] text-left text-sm"><thead>' +
+          '<tr class="border-b border-themed text-xs text-muted uppercase">' +
+          '<th class="px-5 py-3 font-medium">' + t('ncs.code') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('ncs.process') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('ncs.origin') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('ncs.severity') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('common.status') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('ncs.due') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('ncs.openedBy') + '</th></tr></thead>' +
+          '<tbody>' + tbody + '</tbody></table></div></div>' +
+          '<div class="mt-6" id="pagination"></div>';
+      }
+
+      document.getElementById('page').innerHTML = header + filterBar + body;
+
+      function resetAndRender() { page = 1; window.renderPage(); }
+
+      const searchInput = document.querySelector('[data-filter-search]');
+      if (searchInput) {
+        searchInput.addEventListener('input', function (e) {
+          const caret = e.target.selectionStart;
+          Filters.setSearch(e.target.value);
+          page = 1;
+          window.renderPage();
+          const next = document.querySelector('[data-filter-search]');
+          if (next) {
+            next.focus();
+            try { next.setSelectionRange(caret, caret); } catch (_) {}
+          }
+        });
+      }
+
+      document.querySelectorAll('[data-filter]').forEach(function (select) {
+        select.addEventListener('change', function () {
+          const name = select.getAttribute('data-filter');
+          const raw = select.value;
+          const value = name === 'processId' ? (raw === 'todos' ? 'todos' : Number(raw)) : raw;
+          if (name === 'processId') Filters.setProcessId(value);
+          else if (name === 'origin') Filters.setOrigin(value);
+          else if (name === 'severity') Filters.setSeverity(value);
+          else if (name === 'status') Filters.setStatus(value);
+          resetAndRender();
+        });
+      });
+
+      const clearButtons = ['clear-filters', 'empty-clear'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
+      clearButtons.forEach(function (btn) { btn.addEventListener('click', function () { Filters.clear(); resetAndRender(); }); });
+
+      if (rows.length > 0) renderPagination(totalPages, safePage);
+
+      function renderPagination(total, current) {
+        const host = document.getElementById('pagination');
+        if (!host || total <= 1) return;
+        const pages = [];
+        for (let i = 1; i <= total; i++) {
+          if (i === 1 || i === total || (i >= current - 1 && i <= current + 1)) pages.push(i);
+          else if (pages[pages.length - 1] !== '...') pages.push('...');
+        }
+        const btnCls = 'flex h-10 min-w-10 items-center justify-center rounded-lg border border-themed px-3 text-sm font-medium transition disabled:opacity-40';
+        host.innerHTML =
+          '<nav class="flex items-center justify-center gap-2" aria-label="Pagination">' +
+          '<button type="button" data-page="' + (current - 1) + '" ' + (current <= 1 ? 'disabled' : '') + ' class="' + btnCls + ' text-muted hover:text-heading">' + icon('chevron-left', { size: 16 }) + '</button>' +
+          pages.map(function (p) {
+            return p === '...' ? '<span class="px-1 text-muted">…</span>' :
+              '<button type="button" data-page="' + p + '" class="' + btnCls + ' ' + (p === current ? 'border-brand-500 bg-brand-500 text-white' : 'text-body hover:text-heading') + '">' + p + '</button>';
+          }).join('') +
+          '<button type="button" data-page="' + (current + 1) + '" ' + (current >= total ? 'disabled' : '') + ' class="' + btnCls + ' text-muted hover:text-heading">' + icon('chevron-right', { size: 16 }) + '</button>' +
+          '</nav>';
+        host.querySelectorAll('[data-page]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            page = Number(btn.getAttribute('data-page'));
+            window.renderPage();
+          });
+        });
+      }
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

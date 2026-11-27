@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Reportar — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="public">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const SEVERITIES = ['baixa', 'media', 'alta', 'critica'];
+    // Prazo sugerido por severidade — quanto mais grave, menos tempo.
+    const DUE_BY_SEVERITY = { critica: 15, alta: 30, media: 45, baixa: 60 };
+
+    const state = { anonymous: false, attachment: null, created: null, touched: false };
+
+    // Mesmas regras do schema Yup do React ReportPage.
+    function ruleFor(name, values) {
+      const v = values[name];
+      switch (name) {
+        case 'title': return v.trim().length >= 5 ? '' : UI.t('validation.min', { count: 5 });
+        case 'description': return v.trim().length >= 20 ? '' : UI.t('validation.min', { count: 20 });
+        case 'location': return v.trim().length >= 3 ? '' : UI.t('validation.min', { count: 3 });
+        case 'name':
+          if (state.anonymous) return '';
+          return v.trim().length >= 3 ? '' : UI.t('validation.min', { count: 3 });
+        case 'email':
+          if (state.anonymous) return '';
+          if (!v.trim()) return UI.t('validation.required');
+          return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()) ? '' : UI.t('validation.email');
+        default: return '';
+      }
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('report.pageTitle'));
+      const st = QU.get();
+      const processes = st.processes;
+
+      if (state.created) {
+        document.getElementById('page').innerHTML =
+          '<div class="mx-auto max-w-2xl px-4 py-16 sm:px-6 lg:px-8">' +
+          '<div class="surface-card rounded-2xl border p-8 text-center shadow-theme-sm">' +
+          '<span class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-success-50 text-success-600 dark:bg-success-500/15">' +
+          icon('check-circle', { size: 30 }) + '</span>' +
+          '<h1 class="mt-6 text-xl font-bold text-heading">' + t('report.successTitle') + '</h1>' +
+          '<p class="mt-2 text-sm text-muted">' + t('report.successDesc', { code: state.created }) + '</p>' +
+          '<p class="mt-4 rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-body">' +
+          (state.anonymous ? t('report.successAnonymous') : t('report.successIdentified')) + '</p>' +
+          '<button type="button" id="report-another" class="focus-ring mt-6 inline-flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' +
+          icon('plus', { size: 16 }) + t('report.another') + '</button></div></div>';
+
+        document.getElementById('report-another').addEventListener('click', function () {
+          state.created = null;
+          state.attachment = null;
+          state.anonymous = false;
+          state.touched = false;
+          window.renderPage();
+        });
+        return;
+      }
+
+      const control =
+        'focus-ring w-full rounded-lg border border-themed bg-transparent px-3.5 py-2.5 text-sm text-body placeholder:text-muted disabled:opacity-50';
+
+      function fieldWrap(name, label, inner) {
+        return '<div class="space-y-1.5"><label for="rp-' + name + '" class="block text-sm font-medium text-heading">' + label + '</label>' +
+          inner + '<p class="text-xs text-error-500 hidden" data-error="' + name + '"></p></div>';
+      }
+
+      const processOptions = processes.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('');
+      const severityOptions = SEVERITIES.map(function (s) { return '<option value="' + s + '" ' + (s === 'media' ? 'selected' : '') + '>' + esc(t('severities.' + s)) + '</option>'; }).join('');
+
+      const form =
+        '<form id="report-form" novalidate class="space-y-5">' +
+        fieldWrap('title', t('report.form.title'), '<input id="rp-title" name="title" placeholder="' + esc(t('report.form.titlePlaceholder')) + '" class="' + control + '"/>') +
+        fieldWrap('description', t('report.form.description'), '<textarea id="rp-description" name="description" rows="5" placeholder="' + esc(t('report.form.descriptionPlaceholder')) + '" class="' + control + '"></textarea>') +
+        '<div class="grid gap-5 sm:grid-cols-2">' +
+        '<div class="space-y-1.5"><label class="block text-sm font-medium text-heading" for="rp-process">' + t('report.form.process') + '</label>' +
+        '<select id="rp-process" class="' + control + '">' + processOptions + '</select></div>' +
+        '<div class="space-y-1.5"><label class="block text-sm font-medium text-heading" for="rp-severity">' + t('report.form.severity') + '</label>' +
+        '<select id="rp-severity" class="' + control + '">' + severityOptions + '</select></div></div>' +
+        fieldWrap('location', t('report.form.location'), '<input id="rp-location" name="location" placeholder="' + esc(t('report.form.locationPlaceholder')) + '" class="' + control + '"/>') +
+        '<div><span class="mb-1.5 block text-sm font-medium text-heading">' + t('report.form.attachment') + '</span>' +
+        '<label class="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-themed px-4 py-6 text-center transition hover:border-brand-400">' +
+        icon('paperclip', { size: 20, className: 'text-brand-500' }) +
+        '<span class="text-sm text-body" data-attachment-label>' + (state.attachment ? esc(state.attachment) : t('report.form.attachmentCta')) + '</span>' +
+        '<span class="text-xs text-muted">' + t('report.form.attachmentHint') + '</span>' +
+        '<input type="file" id="rp-attachment" class="hidden"/></label>' +
+        '<button type="button" id="rp-remove-attachment" class="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-error-500 ' + (state.attachment ? '' : 'hidden') + '">' +
+        icon('trash', { size: 13 }) + t('report.form.removeAttachment') + '</button></div>' +
+        '<div class="rounded-xl border border-themed p-4">' +
+        '<div class="flex items-start justify-between gap-4"><div class="min-w-0">' +
+        '<p class="text-sm font-medium text-heading">' + t('report.form.anonymous') + '</p>' +
+        '<p class="mt-0.5 text-xs text-muted">' + t('report.form.anonymousHint') + '</p></div>' +
+        UI.switchToggle(state.anonymous, 'id="rp-anonymous"') + '</div>' +
+        '<div id="rp-identity" class="mt-4 grid gap-5 sm:grid-cols-2 ' + (state.anonymous ? 'hidden' : '') + '">' +
+        fieldWrap('name', t('report.form.name'), '<input id="rp-name" name="name" placeholder="' + esc(t('report.form.namePlaceholder')) + '" class="' + control + '"/>') +
+        fieldWrap('email', t('report.form.email'), '<input id="rp-email" name="email" type="email" placeholder="' + esc(t('report.form.emailPlaceholder')) + '" class="' + control + '"/>') +
+        '</div></div>' +
+        '<button type="submit" class="focus-ring flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-brand-500 text-sm font-medium text-white transition hover:bg-brand-600">' +
+        icon('send', { size: 16 }) + t('report.form.submit') + '</button></form>';
+
+      document.getElementById('page').innerHTML =
+        '<div class="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">' +
+        '<header class="max-w-2xl"><p class="text-xs font-semibold tracking-wider text-brand-500 uppercase">' + t('report.eyebrow') + '</p>' +
+        '<h1 class="mt-2 text-title-sm font-bold text-heading sm:text-title-md">' + t('report.pageTitle') + '</h1>' +
+        '<p class="mt-3 text-muted">' + t('report.subtitle') + '</p></header>' +
+        '<div class="mt-10 grid gap-8 lg:grid-cols-5">' +
+        '<div class="min-w-0 lg:col-span-3"><div class="surface-card rounded-2xl border border-themed p-6 shadow-theme-sm md:p-8">' + form + '</div></div>' +
+        '<aside class="min-w-0 space-y-5 lg:col-span-2">' +
+        '<div class="surface-card rounded-2xl border p-5"><h2 class="text-sm font-semibold text-heading">' + t('report.side.flowTitle') + '</h2>' +
+        '<ol class="mt-4 space-y-4">' + ['received', 'analysed', 'planned', 'verified'].map(function (key, index) {
+          return '<li class="flex gap-3"><span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-bold text-brand-600 dark:bg-brand-500/15 dark:text-brand-400">' + (index + 1) + '</span>' +
+            '<p class="text-sm text-muted">' + t('report.side.' + key) + '</p></li>';
+        }).join('') + '</ol></div>' +
+        '<div class="surface-card rounded-2xl border p-5"><h2 class="flex items-center gap-2 text-sm font-semibold text-heading">' +
+        icon('shield', { size: 16, className: 'text-brand-500' }) + t('report.side.privacyTitle') + '</h2>' +
+        '<p class="mt-2 text-sm text-muted">' + t('report.side.privacyDesc') + '</p></div>' +
+        '<div class="rounded-2xl border border-warning-200 bg-warning-50/60 p-5 dark:border-warning-500/30 dark:bg-warning-500/10">' +
+        '<h2 class="flex items-center gap-2 text-sm font-semibold text-heading">' + icon('alert-triangle', { size: 16, className: 'text-warning-600' }) + t('report.side.urgentTitle') + '</h2>' +
+        '<p class="mt-2 text-sm text-muted">' + t('report.side.urgentDesc') + '</p></div>' +
+        '</aside></div></div>';
+
+      const formEl = document.getElementById('report-form');
+
+      function values() {
+        return {
+          title: formEl.elements['title'] ? formEl.elements['title'].value : '',
+          description: formEl.elements['description'] ? formEl.elements['description'].value : '',
+          location: formEl.elements['location'] ? formEl.elements['location'].value : '',
+          name: formEl.elements['name'] ? formEl.elements['name'].value : '',
+          email: formEl.elements['email'] ? formEl.elements['email'].value : '',
+        };
+      }
+
+      function paint(name, touched) {
+        const message = touched ? ruleFor(name, values()) : '';
+        const errorEl = formEl.querySelector('[data-error="' + name + '"]');
+        const input = formEl.elements[name];
+        if (errorEl) {
+          errorEl.textContent = message;
+          errorEl.classList.toggle('hidden', !message);
+        }
+        if (input) input.classList.toggle('border-error-500', !!message);
+        return message;
+      }
+
+      ['title', 'description', 'location', 'name', 'email'].forEach(function (name) {
+        const input = formEl.elements[name];
+        if (!input) return;
+        input.addEventListener('blur', function () { paint(name, true); });
+      });
+
+      // Alternar o anonimato e trocar o anexo mexem só em um pedaço da tela:
+      // um window.renderPage() aqui redesenharia o formulário inteiro a partir
+      // de `state` (que só guarda anexo/anonimato/sucesso) e apagaria o que a
+      // pessoa já tinha digitado em título, descrição, local, nome e e-mail.
+      const anonToggle = document.getElementById('rp-anonymous');
+      anonToggle.addEventListener('click', function () {
+        state.anonymous = !state.anonymous;
+        anonToggle.setAttribute('aria-checked', String(state.anonymous));
+        anonToggle.classList.toggle('bg-brand-500', state.anonymous);
+        anonToggle.classList.toggle('bg-gray-200', !state.anonymous);
+        anonToggle.classList.toggle('dark:bg-gray-700', !state.anonymous);
+        const thumb = anonToggle.querySelector('span');
+        if (thumb) {
+          thumb.classList.toggle('translate-x-5', state.anonymous);
+          thumb.classList.toggle('translate-x-1', !state.anonymous);
+        }
+        const identity = document.getElementById('rp-identity');
+        if (identity) identity.classList.toggle('hidden', state.anonymous);
+      });
+
+      function refreshAttachmentUi() {
+        const label = document.querySelector('[data-attachment-label]');
+        if (label) label.textContent = state.attachment || t('report.form.attachmentCta');
+        const removeBtn = document.getElementById('rp-remove-attachment');
+        if (removeBtn) removeBtn.classList.toggle('hidden', !state.attachment);
+      }
+
+      document.getElementById('rp-attachment').addEventListener('change', function (e) {
+        state.attachment = e.target.files && e.target.files[0] ? e.target.files[0].name : null;
+        refreshAttachmentUi();
+      });
+      document.getElementById('rp-remove-attachment').addEventListener('click', function () {
+        state.attachment = null;
+        document.getElementById('rp-attachment').value = '';
+        refreshAttachmentUi();
+      });
+
+      formEl.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const fields = ['title', 'description', 'location', 'name', 'email'];
+        const invalid = fields.filter(function (name) { return paint(name, true) !== ''; });
+        if (invalid.length) {
+          const first = formEl.elements[invalid[0]];
+          if (first && first.focus) first.focus();
+          return;
+        }
+        const v = values();
+        const severity = document.getElementById('rp-severity').value;
+        const nc = QU.openNc({
+          title: v.title,
+          description: v.description + (state.attachment ? '\n\n' + t('report.attached', { file: state.attachment }) : ''),
+          processId: Number(document.getElementById('rp-process').value),
+          origin: 'publico',
+          severity: severity,
+          location: v.location,
+          evidence: state.attachment || t('report.noAttachment'),
+          openedById: null,
+          anonymous: state.anonymous,
+          dueInDays: DUE_BY_SEVERITY[severity],
+        });
+        UI.notify(t('report.success', { code: nc.code }), 'success');
+        state.created = nc.code;
+        window.renderPage();
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

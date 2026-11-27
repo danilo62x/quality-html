@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Documentos controlados — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const DOC_STATUSES = ['rascunho', 'em-aprovacao', 'vigente', 'obsoleto'];
+    let docSearch = '';
+    let docStatus = 'todos';
+    let selectedDocId = null;
+
+    function docHistoryPanel(doc, st, now) {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const approver = Query.personById(st.people, doc.approverId);
+      const process = Query.processById(st.processes, doc.processId);
+      const state = Query.docReviewState(doc, now);
+      const left = Query.docReviewDays(doc, now);
+
+      const history = doc.history.length === 0
+        ? '<p class="mt-2 rounded-xl border border-dashed border-themed px-3 py-4 text-sm text-muted">' + t('docs.noHistory') + '</p>'
+        : '<ol class="mt-3 space-y-3">' + doc.history.map(function (entry, index) {
+            return '<li class="flex gap-3"><span class="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400">' + icon('archive', { size: 15 }) + '</span>' +
+              '<div class="min-w-0 flex-1 rounded-xl border border-themed px-3 py-2.5"><div class="flex flex-wrap items-center gap-2">' +
+              '<span class="text-sm font-semibold text-heading">' + t('docs.version', { version: entry.version }) + '</span>' +
+              UI.badge(t('docStatuses.obsoleto'), 'error') + '<span class="text-xs text-muted">' + UI.fmtDate(entry.at) + '</span></div>' +
+              '<p class="mt-1 text-xs text-muted">' + esc(entry.note) + '</p></div></li>';
+          }).join('') + '</ol>';
+
+      return '<div class="space-y-5">' +
+        '<section><div class="flex flex-wrap items-center gap-2">' + UI.docStatusPill(doc.status) + UI.badge(t('docs.version', { version: doc.version }), 'gray', { icon: 'tag' }) +
+        (process ? UI.badge(esc(process.name), 'brand', { icon: process.icon }) : '') + '</div>' +
+        '<p class="mt-3 text-sm text-body">' + esc(doc.summary) + '</p></section>' +
+        '<section class="grid gap-3 sm:grid-cols-2">' +
+        '<div class="rounded-xl border border-themed px-3 py-2.5"><p class="text-xs text-muted">' + t('docs.approvedAt') + '</p>' +
+        '<p class="mt-0.5 text-sm font-medium text-heading">' + (doc.approvedAt ? UI.fmtDate(doc.approvedAt) : t('docs.notApproved')) + '</p>' +
+        '<p class="mt-0.5 text-xs text-muted">' + esc(approver ? approver.name : '—') + '</p></div>' +
+        '<div class="rounded-xl border border-themed px-3 py-2.5"><p class="text-xs text-muted">' + t('docs.lastReview') + '</p>' +
+        '<p class="mt-0.5 text-sm font-medium text-heading">' + UI.fmtDate(doc.lastReviewAt) + '</p>' +
+        '<p class="mt-0.5 text-xs text-muted">' + t('docs.every', { count: doc.reviewEveryMonths }) + '</p></div></section>' +
+        '<section class="rounded-xl border p-4 ' + (state === 'vencido' ? 'border-error-200 bg-error-50/70 dark:border-error-500/30 dark:bg-error-500/10' : state === 'a-vencer' ? 'border-warning-200 bg-warning-50/70 dark:border-warning-500/30 dark:bg-warning-500/10' : 'border-themed') + '">' +
+        '<div class="flex items-start gap-3">' + icon(state === 'vencido' ? 'alert-triangle' : state === 'a-vencer' ? 'clock' : 'check-circle', { size: 18, className: 'mt-0.5 shrink-0 ' + (state === 'vencido' ? 'text-error-500' : state === 'a-vencer' ? 'text-warning-600' : 'text-success-600') }) +
+        '<div class="min-w-0 flex-1"><div class="flex flex-wrap items-center justify-between gap-2"><p class="text-sm font-medium text-heading">' + t('docs.nextReview') + '</p>' + UI.reviewStatePill(state) + '</div>' +
+        '<p class="mt-1 text-sm text-body">' + UI.fmtDate(Query.nextReviewAt(doc)) + '</p>' +
+        (doc.status === 'vigente' ? '<p class="mt-0.5 text-xs text-muted">' + (left < 0 ? t('docs.overdueBy', { count: -left }) : t('docs.dueIn', { count: left })) + '</p>' : '') +
+        '</div></div></section>' +
+        '<section><h4 class="text-sm font-semibold text-heading">' + t('docs.history') + '</h4>' + history + '</section></div>';
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('docs.pageTitle'));
+
+      const st = QU.get();
+      const now = new Date();
+      const filters = Filters.get();
+      const processId = filters.processId;
+
+      const rows = st.docs.filter(function (d) {
+        if (processId !== 'todos' && d.processId !== processId) return false;
+        if (docStatus !== 'todos' && d.status !== docStatus) return false;
+        const term = docSearch.trim().toLowerCase();
+        if (!term) return true;
+        return d.code.toLowerCase().indexOf(term) !== -1 || d.title.toLowerCase().indexOf(term) !== -1;
+      }).sort(function (a, b) { return a.code.localeCompare(b.code); });
+
+      const review = Query.docsToReview(st.docs, now);
+      const overdue = review.filter(function (d) { return Query.docReviewState(d, now) === 'vencido'; }).length;
+
+      const header = UI.pageHeader({
+        title: t('docs.pageTitle'),
+        subtitle: t('docs.pageSubtitle'),
+        crumbs: [{ label: t('brand'), href: 'app.html', icon: 'shield-check' }, { label: t('docs.pageTitle') }],
+      });
+
+      const kpis = '<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">' +
+        UI.kpiCard({ title: t('docs.kpiTotal'), value: st.docs.length, icon: 'file-text', accent: 'brand' }) +
+        UI.kpiCard({ title: t('docs.kpiCurrent'), value: Query.docsByStatus(st.docs, 'vigente').length, icon: 'file-check', accent: 'success' }) +
+        UI.kpiCard({ title: t('docs.kpiPending'), value: Query.docsByStatus(st.docs, 'em-aprovacao').length, icon: 'clock', accent: 'warning' }) +
+        UI.kpiCard({ title: t('docs.kpiReview'), value: review.length, icon: 'refresh-cw', accent: overdue > 0 ? 'error' : 'warning', hint: t('docs.kpiReviewHint', { count: overdue }) }) +
+        '</div>';
+
+      const processOptions = [{ value: 'todos', label: t('common.all') }].concat(st.processes.map(function (p) { return { value: String(p.id), label: p.name }; }));
+      const statusOptions = [{ value: 'todos', label: t('common.all') }].concat(DOC_STATUSES.map(function (s) { return { value: s, label: t('docStatuses.' + s) }; }));
+
+      const filterBar = UI.filterBar({
+        search: true,
+        searchValue: docSearch,
+        searchPlaceholder: t('docs.searchPlaceholder'),
+        children: UI.filterSelect({ name: 'processId', label: t('ncs.process'), value: String(processId), options: processOptions }) +
+          UI.filterSelect({ name: 'status', label: t('common.status'), value: docStatus, options: statusOptions }),
+      });
+
+      let body;
+      if (rows.length === 0) {
+        body = '<div class="surface-card rounded-2xl border">' + UI.emptyState({
+          icon: 'file-text', title: t('docs.emptyTitle'), description: t('docs.emptyDesc'),
+          action: '<button type="button" id="docs-clear" class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white">' + t('common.clearFilters') + '</button>',
+        }) + '</div>';
+      } else {
+        const tbody = rows.map(function (doc) {
+          const state = Query.docReviewState(doc, now);
+          const left = Query.docReviewDays(doc, now);
+          const actions = [];
+          if (doc.status === 'rascunho') actions.push('<button type="button" data-submit="' + doc.id + '" class="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:text-heading">' + icon('send', { size: 13 }) + t('docs.submit') + '</button>');
+          if (doc.status !== 'obsoleto') actions.push('<button type="button" data-approve="' + doc.id + '" title="' + esc(t('docs.approveHint', { version: Query.bumpVersion(doc.version) })) + '" class="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-xs font-medium text-white transition hover:bg-brand-600">' + icon('check', { size: 13 }) + t('docs.approve') + '</button>');
+          if (doc.status === 'vigente') actions.push('<button type="button" data-review="' + doc.id + '" title="' + esc(t('docs.reviewHint')) + '" class="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:text-heading">' + icon('refresh-cw', { size: 13 }) + t('docs.review') + '</button>');
+          if (doc.status === 'vigente') actions.push('<button type="button" data-obsolete="' + doc.id + '" aria-label="' + esc(t('docs.obsolete')) + '" title="' + esc(t('docs.obsolete')) + '" class="focus-ring flex h-9 w-9 items-center justify-center rounded-lg border border-themed text-muted transition hover:text-error-500">' + icon('archive', { size: 13 }) + '</button>');
+          actions.push('<button type="button" data-history="' + doc.id + '" aria-label="' + esc(t('docs.history')) + '" title="' + esc(t('docs.history')) + '" class="focus-ring flex h-9 w-9 items-center justify-center rounded-lg border border-themed text-muted transition hover:text-brand-500">' + icon('history', { size: 13 }) + '</button>');
+
+          return '<tr class="border-b border-themed last:border-0 hover:bg-gray-50 dark:hover:bg-white/5">' +
+            '<td class="px-5 py-3"><button type="button" data-history="' + doc.id + '" class="block max-w-xs text-left">' +
+            '<span class="text-xs font-semibold text-brand-500">' + esc(doc.code) + '</span>' +
+            '<span class="mt-0.5 block truncate text-sm font-medium text-heading">' + esc(doc.title) + '</span></button></td>' +
+            '<td class="px-5 py-3 text-muted">' + esc((Query.processById(st.processes, doc.processId) || {}).name || '—') + '</td>' +
+            '<td class="px-5 py-3 text-body">' + esc(doc.version) + '</td>' +
+            '<td class="px-5 py-3">' + UI.docStatusPill(doc.status) + '</td>' +
+            '<td class="px-5 py-3">' + (doc.status === 'vigente'
+              ? '<span class="text-sm ' + (state === 'vencido' ? 'font-medium text-error-500' : 'text-body') + '">' + UI.fmtDate(Query.nextReviewAt(doc)) + '</span>' +
+                '<span class="mt-0.5 block text-xs text-muted">' + (left < 0 ? t('docs.overdueBy', { count: -left }) : t('docs.dueIn', { count: left })) + '</span>'
+              : UI.reviewStatePill(state)) + '</td>' +
+            '<td class="px-5 py-3"><div class="flex flex-wrap items-center justify-end gap-2">' + actions.join('') + '</div></td></tr>';
+        }).join('');
+
+        body = '<div class="surface-card overflow-hidden rounded-2xl border"><div class="overflow-x-auto"><table class="w-full min-w-[880px] text-left text-sm"><thead>' +
+          '<tr class="border-b border-themed text-xs text-muted uppercase">' +
+          '<th class="px-5 py-3 font-medium">' + t('docs.code') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('ncs.process') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('docs.versionShort') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('common.status') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('docs.nextReview') + '</th>' +
+          '<th class="px-5 py-3 text-right font-medium">' + t('common.actions') + '</th></tr></thead>' +
+          '<tbody>' + tbody + '</tbody></table></div></div>';
+      }
+
+      const currentDoc = selectedDocId !== null ? st.docs.find(function (d) { return d.id === selectedDocId; }) : null;
+      const drawer =
+        '<div class="fixed inset-0 z-[70] ' + (currentDoc ? '' : 'pointer-events-none') + '" aria-hidden="' + !currentDoc + '">' +
+        '<div id="doc-drawer-backdrop" class="absolute inset-0 bg-gray-900/50 transition-opacity ' + (currentDoc ? 'opacity-100' : 'opacity-0') + '"></div>' +
+        '<aside class="surface-card absolute right-0 top-0 flex h-full w-full max-w-lg flex-col border-l shadow-theme-xl transition-transform duration-300 ' + (currentDoc ? 'translate-x-0' : 'translate-x-full') + '">' +
+        '<div class="flex items-start justify-between border-b border-themed px-5 py-4"><div>' +
+        (currentDoc ? '<h2 class="text-lg font-semibold text-heading">' + esc(currentDoc.code) + '</h2><p class="mt-0.5 text-xs text-muted">' + esc(currentDoc.title) + '</p>' : '') + '</div>' +
+        '<button type="button" id="doc-drawer-close" class="flex h-9 w-9 items-center justify-center rounded-full text-muted hover:text-heading">' + icon('x', { size: 20 }) + '</button></div>' +
+        '<div class="flex-1 overflow-y-auto px-5 py-4">' + (currentDoc ? docHistoryPanel(currentDoc, st, now) : '') + '</div></aside></div>';
+
+      document.getElementById('page').innerHTML = header + kpis + '<div class="mt-6">' + filterBar + '</div>' + body + drawer;
+
+      const searchInput = document.querySelector('[data-filter-search]');
+      if (searchInput) {
+        searchInput.addEventListener('input', function (e) {
+          const caret = e.target.selectionStart;
+          docSearch = e.target.value;
+          window.renderPage();
+          const next = document.querySelector('[data-filter-search]');
+          if (next) {
+            next.focus();
+            try { next.setSelectionRange(caret, caret); } catch (_) {}
+          }
+        });
+      }
+      document.querySelectorAll('[data-filter]').forEach(function (select) {
+        select.addEventListener('change', function () {
+          const name = select.getAttribute('data-filter');
+          if (name === 'processId') Filters.setProcessId(select.value === 'todos' ? 'todos' : Number(select.value));
+          else if (name === 'status') { docStatus = select.value; }
+          window.renderPage();
+        });
+      });
+      const clearBtn = document.getElementById('docs-clear');
+      if (clearBtn) clearBtn.addEventListener('click', function () { docSearch = ''; docStatus = 'todos'; Filters.setProcessId('todos'); window.renderPage(); });
+
+      document.querySelectorAll('[data-submit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const id = Number(btn.getAttribute('data-submit'));
+          const doc = st.docs.find(function (d) { return d.id === id; });
+          QU.submitDoc(id);
+          UI.notify(t('docs.submitted', { code: doc.code }), 'success');
+          window.renderPage();
+        });
+      });
+      document.querySelectorAll('[data-approve]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const id = Number(btn.getAttribute('data-approve'));
+          const doc = st.docs.find(function (d) { return d.id === id; });
+          const nextVersion = Query.bumpVersion(doc.version);
+          const result = QU.approveDoc(id, st.people[0] ? st.people[0].id : 1);
+          if (result.ok) UI.notify(t('docs.approved', { code: doc.code, version: nextVersion }), 'success');
+          else UI.notify(t('docs.approveError'), 'error');
+          window.renderPage();
+        });
+      });
+      document.querySelectorAll('[data-review]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const id = Number(btn.getAttribute('data-review'));
+          const doc = st.docs.find(function (d) { return d.id === id; });
+          QU.reviewDoc(id);
+          UI.notify(t('docs.reviewed', { code: doc.code }), 'success');
+          window.renderPage();
+        });
+      });
+      document.querySelectorAll('[data-obsolete]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const id = Number(btn.getAttribute('data-obsolete'));
+          const doc = st.docs.find(function (d) { return d.id === id; });
+          QU.obsoleteDoc(id);
+          UI.notify(t('docs.obsoleted', { code: doc.code }), 'warning');
+          window.renderPage();
+        });
+      });
+      document.querySelectorAll('[data-history]').forEach(function (btn) {
+        btn.addEventListener('click', function () { selectedDocId = Number(btn.getAttribute('data-history')); window.renderPage(); });
+      });
+      const drawerClose = document.getElementById('doc-drawer-close');
+      if (drawerClose) drawerClose.addEventListener('click', function () { selectedDocId = null; window.renderPage(); });
+      const drawerBackdrop = document.getElementById('doc-drawer-backdrop');
+      if (drawerBackdrop) drawerBackdrop.addEventListener('click', function () { selectedDocId = null; window.renderPage(); });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

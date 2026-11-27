@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Não conformidade — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const ACTION_KINDS = ['contencao', 'corretiva', 'preventiva'];
+    const CAUSE_CATEGORIES = ['metodo', 'maquina', 'mao-de-obra', 'material', 'medida', 'meio-ambiente'];
+    let activeTab = 0;
+    let effOk = true;
+
+    window.onTabChange = function (index) { activeTab = index; };
+
+    function inDaysStr(days) {
+      const d = new Date();
+      d.setDate(d.getDate() + days);
+      return d.toISOString().slice(0, 10);
+    }
+
+    function ncTrail(nc) {
+      const t = UI.t, icon = UI.icon;
+      const current = Query.ncStep(nc.status);
+      const need = Query.ncNeed(nc);
+      const needText = need.key === 'finishActions' ? t('trail.need.finishActions', { count: need.count }) : t('trail.need.' + need.key);
+
+      const steps = Query.NC_FLOW.map(function (status, index) {
+        const done = index < current;
+        const active = index === current;
+        const circle = done ? 'bg-success-500 text-white' : active ? 'bg-brand-500 text-white' : 'bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500';
+        return '<li class="flex min-w-0 flex-1 items-center gap-3 sm:flex-col sm:items-center sm:gap-0">' +
+          '<div class="flex w-full items-center gap-3 sm:gap-0">' +
+          '<span class="hidden h-0.5 flex-1 sm:block" style="opacity:' + (index === 0 ? 0 : 1) + ';background:' + (index <= current ? 'var(--color-success-300)' : 'var(--tx-border)') + '"></span>' +
+          '<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full ' + circle + '">' + icon(done ? 'check' : UI.NC_STATUS_ICON[status], { size: 16, strokeWidth: 2.2 }) + '</span>' +
+          '<span class="hidden h-0.5 flex-1 sm:block" style="opacity:' + (index === Query.NC_FLOW.length - 1 ? 0 : 1) + ';background:' + (index < current ? 'var(--color-success-300)' : 'var(--tx-border)') + '"></span>' +
+          '<span class="text-sm sm:hidden ' + (active ? 'font-semibold text-heading' : 'text-muted') + '">' + t('ncStatuses.' + status) + '</span></div>' +
+          '<span class="mt-2 hidden text-center text-xs sm:block ' + (active ? 'font-semibold text-heading' : 'text-muted') + '">' + t('ncStatuses.' + status) + '</span></li>';
+      }).join('');
+
+      return '<div class="surface-card rounded-2xl border border-themed p-5">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-heading">' + t('trail.title') + '</h3>' +
+        '<span class="text-xs text-muted">' + t('trail.derived') + '</span></div>' +
+        '<ol class="mt-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-0">' + steps + '</ol>' +
+        '<div class="mt-5 flex items-start gap-3 rounded-xl border p-4 ' +
+        (need.key === 'done' ? 'border-success-200 bg-success-50/70 dark:border-success-500/30 dark:bg-success-500/10' : need.key === 'reopened' ? 'border-error-200 bg-error-50/70 dark:border-error-500/30 dark:bg-error-500/10' : 'border-themed') + '">' +
+        icon(need.key === 'done' ? 'check-circle' : need.key === 'reopened' ? 'alert-triangle' : 'info', { size: 18, className: 'mt-0.5 shrink-0 ' + (need.key === 'done' ? 'text-success-600' : need.key === 'reopened' ? 'text-error-500' : 'text-brand-500') }) +
+        '<div class="min-w-0"><p class="text-sm font-medium text-heading">' + t('trail.nextStep') + '</p><p class="mt-0.5 text-sm text-muted">' + needText + '</p></div></div></div>';
+    }
+
+    function recordTab(nc, st) {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const process = Query.processById(st.processes, nc.processId);
+      const author = Query.ncAuthor(nc, st.people);
+      const audit = Query.auditById(st.audits, nc.auditId);
+      const now = new Date();
+      const late = Query.isNcLate(nc, now);
+      const left = Query.daysUntil(nc.dueAt, now);
+
+      const auditBlock = audit
+        ? '<section class="surface-card rounded-2xl border border-brand-200 p-5 dark:border-brand-500/30">' +
+          '<h3 class="flex items-center gap-2 text-sm font-semibold text-heading">' + icon('clipboard-check', { size: 16, className: 'text-brand-500' }) + t('detail.fromAudit') + '</h3>' +
+          '<p class="mt-2 text-sm text-muted">' + t('detail.fromAuditDesc') + '</p>' +
+          '<a href="app-auditorias.html" class="mt-3 inline-flex items-center gap-2 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-body transition hover:text-heading">' +
+          '<span class="font-semibold text-brand-500">' + esc(audit.code) + '</span><span class="max-w-xs truncate text-muted">' + esc(audit.standard) + '</span>' + icon('arrow-right', { size: 14 }) + '</a></section>'
+        : '';
+
+      return '<div class="grid gap-6 lg:grid-cols-3">' +
+        '<div class="min-w-0 space-y-5 lg:col-span-2">' +
+        '<section class="surface-card rounded-2xl border p-5"><h3 class="text-sm font-semibold text-heading">' + t('detail.what') + '</h3>' +
+        '<p class="mt-2 text-sm text-body">' + esc(nc.description) + '</p></section>' +
+        '<section class="surface-card rounded-2xl border p-5"><h3 class="text-sm font-semibold text-heading">' + t('detail.evidence') + '</h3>' +
+        '<p class="mt-2 flex items-start gap-2 rounded-xl border border-dashed border-themed p-3 text-sm text-body">' + icon('paperclip', { size: 16, className: 'mt-0.5 shrink-0 text-brand-500' }) +
+        esc(nc.evidence || t('detail.noEvidence')) + '</p></section>' +
+        auditBlock + '</div>' +
+        '<aside class="min-w-0 space-y-5">' +
+        '<section class="surface-card rounded-2xl border p-5"><h3 class="text-sm font-semibold text-heading">' + t('detail.record') + '</h3>' +
+        '<dl class="mt-4 space-y-4 text-sm">' +
+        '<div><dt class="text-xs text-muted">' + t('detail.where') + '</dt><dd class="mt-0.5 text-body">' + esc(nc.location || '—') + '</dd>' +
+        (process ? '<dd class="mt-1 inline-flex items-center gap-1.5 text-xs text-muted">' + icon(process.icon, { size: 12 }) + esc(process.name) + '</dd>' : '') + '</div>' +
+        '<div><dt class="text-xs text-muted">' + t('detail.when') + '</dt><dd class="mt-0.5 text-body">' + UI.fmtDate(nc.openedAt) + '</dd>' +
+        '<dd class="mt-0.5 text-xs text-muted">' + t('detail.age', { count: Query.ncAgeDays(nc, now) }) + '</dd></div>' +
+        '<div><dt class="text-xs text-muted">' + t('ncs.due') + '</dt><dd class="mt-0.5 ' + (late ? 'font-medium text-error-500' : 'text-body') + '">' + UI.fmtDate(nc.dueAt) + '</dd>' +
+        '<dd class="mt-0.5 text-xs text-muted">' + (nc.status === 'encerrada' ? t('ncs.closed') : left < 0 ? t('ncs.overdueBy', { count: -left }) : t('ncs.dueIn', { count: left })) + '</dd></div>' +
+        '<div><dt class="text-xs text-muted">' + t('ncs.openedBy') + '</dt><dd class="mt-1">' +
+        (nc.anonymous
+          ? '<span class="inline-flex items-center gap-2 rounded-lg border border-dashed border-themed px-3 py-2 text-sm text-muted">' + icon('eye-off', { size: 15 }) + t('detail.anonymousAuthor') + '</span>'
+          : '<span class="inline-flex items-center gap-2 text-sm text-body">' + UI.avatar(author && author.avatar, author && author.name, 'sm') + esc(author ? author.name : '—') + '</span>') +
+        '</dd></div></dl></section>' +
+        '<section class="surface-card rounded-2xl border p-5"><h3 class="text-sm font-semibold text-heading">' + t('detail.classification') + '</h3>' +
+        '<div class="mt-3 flex flex-wrap gap-2">' + UI.originBadge(nc.origin) + UI.severityPill(nc.severity) + (nc.causeCategory ? UI.causeBadge(nc.causeCategory) : '') + '</div></section>' +
+        '</aside></div>';
+    }
+
+    function fiveWhysTab(nc) {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const answered = Query.filledWhys(nc).length;
+      const next = Query.nextWhyIndex(nc.whys);
+      const filled = nc.whys.filter(function (w) { return w.trim() !== ''; });
+      const rootCause = answered > 0 ? filled[answered - 1] : '';
+
+      const whyItems = nc.whys.map(function (why, index) {
+        const enabled = Query.whyEnabled(nc.whys, index);
+        const isNext = index === next;
+        return '<li class="flex gap-3"><span class="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ' +
+          (why.trim() !== '' ? 'bg-brand-500 text-white' : enabled ? 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400' : 'bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500') + '">' + (index + 1) + '</span>' +
+          '<div class="min-w-0 flex-1"><label class="mb-1.5 block text-xs font-medium text-muted" for="why-' + index + '">' + t('causeTab.whyLabel', { number: index + 1 }) + '</label>' +
+          '<textarea id="why-' + index + '" data-why-index="' + index + '" rows="2" ' + (enabled ? '' : 'disabled') +
+          ' placeholder="' + esc(enabled ? t('causeTab.whyPlaceholder') : t('causeTab.locked')) + '" class="focus-ring w-full rounded-lg border bg-transparent px-3.5 py-2.5 text-sm text-body placeholder:text-muted ' +
+          (enabled ? 'border-themed' : 'cursor-not-allowed border-dashed border-themed opacity-60') + ' ' + (isNext ? 'border-brand-300 dark:border-brand-500/40' : '') + '">' + esc(why) + '</textarea>' +
+          (!enabled ? '<p id="why-locked-hint-' + index + '" class="mt-1 flex items-center gap-1.5 text-xs text-muted">' + icon('lock', { size: 12 }) + t('causeTab.lockedHint', { number: index }) + '</p>' : '') +
+          '</div></li>';
+      }).join('');
+
+      const categories = CAUSE_CATEGORIES.map(function (category) {
+        const active = nc.causeCategory === category;
+        return '<button type="button" data-cause="' + category + '" aria-pressed="' + active + '" class="flex items-center gap-2.5 rounded-xl border px-3 py-3 text-left text-sm font-medium transition ' +
+          (active ? 'border-brand-500 bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400' : 'border-themed text-body hover:border-brand-300 hover:text-heading') + '">' +
+          icon(UI.CAUSE_ICON[category], { size: 18 }) + '<span class="min-w-0 truncate">' + t('causes.' + category) + '</span></button>';
+      }).join('');
+
+      return '<div class="space-y-6">' +
+        '<section class="surface-card rounded-2xl border border-themed p-5" id="whys-section">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2"><div>' +
+        '<h3 class="text-sm font-semibold text-heading">' + t('causeTab.whysTitle') + '</h3><p class="mt-0.5 text-xs text-muted">' + t('causeTab.whysHint') + '</p></div>' +
+        '<span id="whys-answered" class="rounded-full bg-brand-50 px-3 py-1 text-xs font-medium text-brand-600 dark:bg-brand-500/15 dark:text-brand-400">' + t('causeTab.answered', { count: answered }) + '</span></div>' +
+        '<ol class="mt-5 space-y-4">' + whyItems + '</ol>' +
+        '<div id="whys-root-cause">' + (answered > 0
+          ? '<div class="mt-5 rounded-xl border border-brand-200 bg-brand-50/60 p-4 dark:border-brand-500/30 dark:bg-brand-500/10">' +
+            '<p class="flex items-center gap-2 text-xs font-semibold text-brand-600 dark:text-brand-400">' + icon('lightbulb', { size: 14 }) + (answered === 5 ? t('causeTab.rootCause') : t('causeTab.partialCause')) + '</p>' +
+            '<p class="mt-1 text-sm text-body">' + esc(rootCause) + '</p></div>'
+          : '') + '</div></section>' +
+        '<section class="surface-card rounded-2xl border border-themed p-5">' +
+        '<h3 class="text-sm font-semibold text-heading">' + t('causeTab.ishikawaTitle') + '</h3><p class="mt-0.5 text-xs text-muted">' + t('causeTab.ishikawaHint') + '</p>' +
+        '<div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">' + categories + '</div>' +
+        '<p class="mt-4 flex items-start gap-2 text-xs text-muted">' + icon(Query.causeComplete(nc) ? 'check-circle' : 'info', { size: 14, className: 'mt-0.5 shrink-0' }) +
+        (Query.causeComplete(nc) ? t('causeTab.complete') : t('causeTab.incomplete')) + '</p></section></div>';
+    }
+
+    function actionsTab(nc, st, now) {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const addButton = '<button type="button" id="action-add" class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' +
+        icon('plus', { size: 16 }) + t('actions.add') + '</button>';
+
+      if (nc.actions.length === 0) {
+        return '<div class="surface-card rounded-2xl border border-themed">' + UI.emptyState({ icon: 'clipboard-list', title: t('actions.emptyTitle'), description: t('actions.emptyDesc'), action: addButton }) + '</div>';
+      }
+
+      const rows = nc.actions.map(function (action) {
+        const owner = Query.personById(st.people, action.ownerId);
+        const late = Query.isActionLate(action, now);
+        const lateDays = Query.actionLateDays(action, now);
+        const left = Query.daysUntil(action.dueAt, now);
+        const done = action.doneAt !== null;
+        return '<li class="surface-card rounded-2xl border p-4 ' + (late ? 'border-error-200 dark:border-error-500/30' : 'border-themed') + '">' +
+          '<div class="flex flex-wrap items-start justify-between gap-3"><div class="flex min-w-0 flex-1 items-start gap-3">' +
+          '<span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ' +
+          (done ? 'bg-success-50 text-success-600 dark:bg-success-500/15' : late ? 'bg-error-50 text-error-500 dark:bg-error-500/15' : 'bg-brand-50 text-brand-500 dark:bg-brand-500/15') + '">' +
+          icon(done ? 'check-circle' : late ? 'alert-triangle' : 'clock', { size: 18 }) + '</span>' +
+          '<div class="min-w-0"><div class="flex flex-wrap items-center gap-2">' + UI.actionKindBadge(action.kind) + (late ? UI.lateBadge(lateDays) : '') + '</div>' +
+          '<p class="mt-2 text-sm ' + (done ? 'text-muted line-through' : 'font-medium text-heading') + '">' + esc(action.what) + '</p>' +
+          '<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">' +
+          '<span class="inline-flex items-center gap-1.5">' + UI.avatar(owner && owner.avatar, owner && owner.name, 'xs') + esc(owner ? owner.name : '—') + '</span>' +
+          '<span class="inline-flex items-center gap-1.5">' + icon('calendar', { size: 13 }) + t('actions.dueOn', { date: UI.fmtDate(action.dueAt) }) + '</span>' +
+          (done
+            ? '<span class="inline-flex items-center gap-1.5 text-success-600">' + icon('check', { size: 13 }) + t('actions.doneOn', { date: UI.fmtDate(action.doneAt) }) + '</span>'
+            : late ? '' : '<span class="inline-flex items-center gap-1.5">' + icon('clock', { size: 13 }) + (left === 0 ? t('actions.dueToday') : t('actions.daysLeft', { count: left })) + '</span>') +
+          '</div>' +
+          (done && action.evidence ? '<p class="mt-2 rounded-lg border border-dashed border-themed px-3 py-2 text-xs text-muted"><span class="font-medium text-body">' + t('actions.evidence') + ': </span>' + esc(action.evidence) + '</p>' : '') +
+          '</div></div>' +
+          '<div class="flex shrink-0 items-center gap-2">' +
+          (done
+            ? '<button type="button" data-reopen="' + action.id + '" class="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:text-heading">' + icon('refresh-cw', { size: 14 }) + t('actions.reopen') + '</button>'
+            : '<button type="button" data-complete="' + action.id + '" class="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg bg-success-500 px-3 text-xs font-medium text-white transition hover:bg-success-600">' + icon('check', { size: 14 }) + t('actions.complete') + '</button>') +
+          '<button type="button" data-remove-action="' + action.id + '" aria-label="' + esc(t('common.delete')) + '" class="focus-ring flex h-9 w-9 items-center justify-center rounded-lg border border-themed text-muted transition hover:text-error-500">' + icon('trash', { size: 14 }) + '</button>' +
+          '</div></div></li>';
+      }).join('');
+
+      return '<div class="space-y-4"><div class="flex flex-wrap items-center justify-between gap-3">' +
+        '<p class="text-sm text-muted">' + t('actions.summary', { count: nc.actions.filter(function (a) { return a.doneAt !== null; }).length }) + ' · ' + t('actions.total', { count: nc.actions.length }) + '</p>' +
+        addButton + '</div><ul class="space-y-3">' + rows + '</ul></div>';
+    }
+
+    function effectivenessTab(nc, now) {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const check = Query.effectivenessCheck(nc, now);
+
+      if (nc.effectiveness) {
+        const good = nc.effectiveness.ok;
+        return '<div class="surface-card rounded-2xl border p-5 ' + (good ? 'border-success-200 dark:border-success-500/30' : 'border-error-200 dark:border-error-500/30') + '">' +
+          '<div class="flex items-start gap-3"><span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ' + (good ? 'bg-success-50 text-success-600 dark:bg-success-500/15' : 'bg-error-50 text-error-500 dark:bg-error-500/15') + '">' +
+          icon(good ? 'shield-check' : 'alert-triangle', { size: 22 }) + '</span>' +
+          '<div class="min-w-0 flex-1"><h3 class="text-sm font-semibold text-heading">' + (good ? t('effectiveness.confirmed') : t('effectiveness.failed')) + '</h3>' +
+          '<p class="mt-0.5 text-xs text-muted">' + t('effectiveness.checkedOn', { date: UI.fmtDate(nc.effectiveness.checkedAt) }) + '</p>' +
+          '<p class="mt-3 text-sm text-body">' + esc(nc.effectiveness.note) + '</p>' +
+          (!good ? '<p class="mt-3 rounded-lg border border-error-200 bg-error-50/70 px-3 py-2 text-xs text-error-600 dark:border-error-500/30 dark:bg-error-500/10 dark:text-error-500">' + t('effectiveness.failedHint') + '</p>' : '') +
+          '<button type="button" id="eff-redo" class="focus-ring mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:text-heading">' + icon('refresh-cw', { size: 14 }) + t('effectiveness.redo') + '</button>' +
+          '</div></div></div>';
+      }
+
+      if (!check.can) {
+        return '<div class="surface-card rounded-2xl border border-warning-200 p-5 dark:border-warning-500/30"><div class="flex items-start gap-3">' +
+          '<span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-warning-50 text-warning-600 dark:bg-warning-500/15">' + icon('lock', { size: 22 }) + '</span>' +
+          '<div class="min-w-0 flex-1"><h3 class="text-sm font-semibold text-heading">' + t('effectiveness.blockedTitle') + '</h3>' +
+          '<p class="mt-1 text-sm text-muted">' + (check.reason === 'noActions' ? t('effectiveness.blockedNoActions') : t('effectiveness.blockedOpen', { count: check.pending })) + '</p>' +
+          (check.reason === 'openActions' && check.late > 0 ? '<p class="mt-1 text-sm text-error-500">' + t('effectiveness.blockedLate', { count: check.late }) + '</p>' : '') +
+          '<button type="button" id="eff-goto-actions" class="focus-ring mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-xs font-medium text-white transition hover:bg-brand-600">' + icon('arrow-right', { size: 14 }) +
+          (check.reason === 'noActions' ? t('effectiveness.goPlan') : t('effectiveness.goActions')) + '</button></div></div></div>';
+      }
+
+      return '<div class="surface-card rounded-2xl border border-themed p-5"><div class="flex items-start gap-3">' +
+        '<span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15">' + icon('shield-check', { size: 22 }) + '</span>' +
+        '<div class="min-w-0 flex-1"><h3 class="text-sm font-semibold text-heading">' + t('effectiveness.readyTitle') + '</h3>' +
+        '<p class="mt-0.5 text-xs text-muted">' + (check.ripe ? t('effectiveness.ripe') : t('effectiveness.waitUntil', { date: UI.fmtDate(check.suggestedFrom) })) + '</p>' +
+        '<div class="mt-4 grid grid-cols-2 gap-2 sm:max-w-sm">' +
+        '<button type="button" id="eff-ok" aria-pressed="' + effOk + '" class="rounded-lg border px-3 py-2 text-sm font-medium transition ' + (effOk ? 'border-success-500 bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-500' : 'border-themed text-body hover:text-heading') + '">' + t('effectiveness.wasEffective') + '</button>' +
+        '<button type="button" id="eff-not-ok" aria-pressed="' + !effOk + '" class="rounded-lg border px-3 py-2 text-sm font-medium transition ' + (!effOk ? 'border-error-500 bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500' : 'border-themed text-body hover:text-heading') + '">' + t('effectiveness.wasNotEffective') + '</button></div>' +
+        '<label class="mt-4 mb-1.5 block text-sm font-medium text-heading" for="eff-note">' + t('effectiveness.note') + '</label>' +
+        '<textarea id="eff-note" rows="3" placeholder="' + esc(t('effectiveness.notePlaceholder')) + '" class="focus-ring w-full rounded-lg border border-themed bg-transparent px-3.5 py-2.5 text-sm text-body placeholder:text-muted"></textarea>' +
+        '<div id="eff-note-error"></div><p id="eff-note-hint" class="mt-1 text-xs text-muted">' + t('effectiveness.noteHint') + '</p>' +
+        '<button type="button" id="eff-submit" class="focus-ring mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' + icon('check', { size: 16 }) + t('effectiveness.register') + '</button>' +
+        '</div></div></div>';
+    }
+
+    function openNewActionDialog(ncId) {
+      const t = UI.t, esc = UI.esc, control = UI.control;
+      const people = QU.get().people;
+      let kind = 'corretiva';
+
+      const kindButtons = function () {
+        return ACTION_KINDS.map(function (k) {
+          return '<button type="button" data-kind="' + k + '" aria-pressed="' + (k === kind) + '" class="rounded-lg border px-3 py-2 text-sm font-medium transition ' +
+            (k === kind ? 'border-brand-500 bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400' : 'border-themed text-body hover:text-heading') + '">' + t('actionKinds.' + k) + '</button>';
+        }).join('');
+      };
+
+      const body =
+        '<form id="new-action-form" class="space-y-4">' +
+        '<div><span class="mb-1.5 block text-sm font-medium text-heading">' + t('actions.kind') + '</span>' +
+        '<div id="action-kind-group" class="grid grid-cols-3 gap-2">' + kindButtons() + '</div></div>' +
+        UI.field(t('actions.what'), 'action-what', '<textarea id="action-what" rows="3" placeholder="' + esc(t('actions.whatPlaceholder')) + '" class="' + control + '"></textarea>') +
+        '<div id="action-what-error"></div>' +
+        '<div class="grid gap-4 sm:grid-cols-2">' +
+        UI.field(t('actions.owner'), 'action-owner', '<select id="action-owner" class="' + control + '">' + people.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select>') +
+        UI.field(t('actions.due'), 'action-due', '<input id="action-due" type="date" value="' + inDaysStr(30) + '" class="' + control + '"/>') +
+        '</div></form>';
+
+      UI.mountDialog({
+        title: t('actions.newTitle'),
+        subtitle: t('actions.newSubtitle'),
+        size: 'lg',
+        body,
+        footer: UI.cancelButton() + UI.submitButton('new-action-form', t('actions.add')),
+        onMount(api) {
+          api.$('#action-kind-group').addEventListener('click', function (e) {
+            const btn = e.target.closest('[data-kind]');
+            if (!btn) return;
+            kind = btn.getAttribute('data-kind');
+            api.$('#action-kind-group').innerHTML = kindButtons();
+          });
+          api.$('#new-action-form').addEventListener('submit', function (e) {
+            e.preventDefault();
+            const what = api.$('#action-what').value;
+            if (what.trim().length < 5) {
+              api.$('#action-what-error').innerHTML = UI.errorBox(t('validation.min', { count: 5 }));
+              return;
+            }
+            QU.addAction(ncId, {
+              kind: kind,
+              what: what.trim(),
+              ownerId: Number(api.$('#action-owner').value),
+              dueAt: new Date(api.$('#action-due').value + 'T12:00:00').toISOString(),
+            });
+            UI.notify(t('actions.added'), 'success');
+            UI.closeDialog();
+            window.renderPage();
+          });
+        },
+      });
+    }
+
+    function openCompleteActionDialog(ncId, action) {
+      const t = UI.t, control = UI.control;
+      const body =
+        '<label class="mb-1.5 block text-sm font-medium text-heading" for="complete-evidence">' + t('actions.evidence') + '</label>' +
+        '<textarea id="complete-evidence" rows="3" placeholder="' + UI.esc(t('actions.evidencePlaceholder')) + '" class="' + control + '">' + UI.esc(action.evidence || '') + '</textarea>' +
+        '<div id="complete-evidence-error"></div><p id="complete-evidence-hint" class="mt-1 text-xs text-muted">' + t('actions.evidenceHint') + '</p>';
+
+      UI.mountDialog({
+        title: t('actions.completeTitle'),
+        subtitle: action.what,
+        body,
+        footer: UI.cancelButton() +
+          '<button type="button" id="complete-submit" class="rounded-lg bg-success-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-success-600">' + t('actions.complete') + '</button>',
+        onMount(api) {
+          api.$('#complete-submit').addEventListener('click', function () {
+            const evidence = api.$('#complete-evidence').value;
+            if (evidence.trim().length < 5) {
+              api.$('#complete-evidence-error').innerHTML = UI.errorBox(t('validation.min', { count: 5 }));
+              api.$('#complete-evidence-hint').classList.add('hidden');
+              return;
+            }
+            QU.completeAction(ncId, action.id, evidence.trim());
+            UI.notify(t('actions.completed'), 'success');
+            UI.closeDialog();
+            window.renderPage();
+          });
+        },
+      });
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      const id = new URLSearchParams(window.location.search).get('id') || '';
+      const st = QU.get();
+      const nc = Query.ncByRef(st.ncs, id);
+      const now = new Date();
+
+      UI.setTitle(nc ? nc.code : t('ncs.notFound'));
+
+      if (!nc) {
+        document.getElementById('page').innerHTML = '<div class="surface-card rounded-2xl border">' + UI.emptyState({
+          icon: 'alert-triangle',
+          title: t('ncs.notFound'),
+          description: t('ncs.notFoundDesc'),
+          action: '<a href="app-ncs.html" class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white">' + icon('arrow-left', { size: 16 }) + t('appNav.ncs') + '</a>',
+        }) + '</div>';
+        return;
+      }
+
+      const header = UI.pageHeader({
+        title: nc.title,
+        subtitle: t('detail.subtitle', { code: nc.code }),
+        crumbs: [{ label: t('brand'), href: 'app.html', icon: 'shield-check' }, { label: t('ncs.pageTitle'), href: 'app-ncs.html' }, { label: nc.code }],
+        action: '<a href="app-ncs.html" class="inline-flex h-11 items-center gap-2 rounded-lg border border-themed px-4 text-sm font-medium text-body transition hover:text-heading">' + icon('arrow-left', { size: 16 }) + t('common.back') + '</a>',
+      });
+
+      const badges = '<div class="mb-6 flex flex-wrap items-center gap-2">' + UI.ncStatusPill(nc.status) + UI.severityPill(nc.severity) + UI.originBadge(nc.origin) + '</div>';
+      const trail = '<div class="mb-6">' + ncTrail(nc) + '</div>';
+
+      const tabsHtml = UI.tabs([
+        { label: t('detail.tabs.record'), icon: 'file-text', content: recordTab(nc, st) },
+        { label: t('detail.tabs.cause'), icon: 'fishbone', content: fiveWhysTab(nc) },
+        { label: t('detail.tabs.actions'), icon: 'clipboard-list', content: actionsTab(nc, st, now) },
+        { label: t('detail.tabs.effectiveness'), icon: 'shield-check', content: effectivenessTab(nc, now) },
+      ], activeTab);
+
+      document.getElementById('page').innerHTML = header + badges + trail + tabsHtml;
+
+      // ---- Causa: cadeia dos 5 porquês ----
+      // Escrever normalmente atualiza o próximo campo sem redesenhar a página
+      // inteira (perderia o foco a cada tecla); só uma limpeza no meio da
+      // cadeia — que apaga os campos abaixo — força um redesenho completo.
+      document.querySelectorAll('[data-why-index]').forEach(function (textarea) {
+        textarea.addEventListener('input', function () {
+          const index = Number(textarea.getAttribute('data-why-index'));
+          const value = textarea.value;
+          QU.setWhy(nc.id, index, value);
+          if (value.trim() === '') {
+            window.renderPage();
+            return;
+          }
+          const next = document.getElementById('why-' + (index + 1));
+          if (next && next.disabled) {
+            next.disabled = false;
+            next.classList.remove('cursor-not-allowed', 'border-dashed', 'opacity-60');
+            next.classList.add('border-themed');
+            next.placeholder = t('causeTab.whyPlaceholder');
+            const hint = document.getElementById('why-locked-hint-' + (index + 1));
+            if (hint) hint.remove();
+          }
+          const fresh = Query.ncByRef(QU.get().ncs, String(nc.id));
+          const answered = Query.filledWhys(fresh).length;
+          const answeredEl = document.getElementById('whys-answered');
+          if (answeredEl) answeredEl.textContent = t('causeTab.answered', { count: answered });
+          const rootEl = document.getElementById('whys-root-cause');
+          if (rootEl && answered > 0) {
+            const filled = fresh.whys.filter(function (w) { return w.trim() !== ''; });
+            rootEl.innerHTML = '<div class="mt-5 rounded-xl border border-brand-200 bg-brand-50/60 p-4 dark:border-brand-500/30 dark:bg-brand-500/10">' +
+              '<p class="flex items-center gap-2 text-xs font-semibold text-brand-600 dark:text-brand-400">' + icon('lightbulb', { size: 14 }) + (answered === 5 ? t('causeTab.rootCause') : t('causeTab.partialCause')) + '</p>' +
+              '<p class="mt-1 text-sm text-body">' + UI.esc(filled[answered - 1]) + '</p></div>';
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-cause]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const category = btn.getAttribute('data-cause');
+          const active = nc.causeCategory === category;
+          QU.setCauseCategory(nc.id, active ? null : category);
+          window.renderPage();
+        });
+      });
+
+      // ---- Ações ----
+      const addBtn = document.getElementById('action-add');
+      if (addBtn) addBtn.addEventListener('click', function () { openNewActionDialog(nc.id); });
+      document.querySelectorAll('[data-complete]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const action = nc.actions.find(function (a) { return a.id === Number(btn.getAttribute('data-complete')); });
+          if (action) openCompleteActionDialog(nc.id, action);
+        });
+      });
+      document.querySelectorAll('[data-reopen]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          QU.reopenAction(nc.id, Number(btn.getAttribute('data-reopen')));
+          UI.notify(t('actions.reopened'), 'warning');
+          window.renderPage();
+        });
+      });
+      document.querySelectorAll('[data-remove-action]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          QU.removeAction(nc.id, Number(btn.getAttribute('data-remove-action')));
+          UI.notify(t('actions.removed'), 'warning');
+          window.renderPage();
+        });
+      });
+
+      // ---- Eficácia ----
+      const gotoActions = document.getElementById('eff-goto-actions');
+      if (gotoActions) gotoActions.addEventListener('click', function () { activeTab = 2; window.renderPage(); });
+      const redo = document.getElementById('eff-redo');
+      if (redo) redo.addEventListener('click', function () {
+        QU.clearEffectiveness(nc.id);
+        UI.notify(t('effectiveness.cleared'), 'warning');
+        window.renderPage();
+      });
+      // Alternar "foi eficaz" / "não foi eficaz" só troca o estilo dos dois
+      // botões — um window.renderPage() aqui apagaria o texto que a pessoa já
+      // tinha escrito no campo de nota, que não fica guardado em variável
+      // nenhuma até o envio.
+      const okBtn = document.getElementById('eff-ok');
+      const notOkBtn = document.getElementById('eff-not-ok');
+      const ON_CLASS = 'border-success-500 bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-500'.split(' ');
+      const OFF_CLASS_OK = 'border-themed text-body hover:text-heading'.split(' ');
+      const ON_CLASS_BAD = 'border-error-500 bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500'.split(' ');
+      function paintEffButtons() {
+        if (!okBtn || !notOkBtn) return;
+        okBtn.setAttribute('aria-pressed', String(effOk));
+        notOkBtn.setAttribute('aria-pressed', String(!effOk));
+        okBtn.classList.remove.apply(okBtn.classList, ON_CLASS.concat(OFF_CLASS_OK));
+        notOkBtn.classList.remove.apply(notOkBtn.classList, ON_CLASS_BAD.concat(OFF_CLASS_OK));
+        okBtn.classList.add.apply(okBtn.classList, effOk ? ON_CLASS : OFF_CLASS_OK);
+        notOkBtn.classList.add.apply(notOkBtn.classList, !effOk ? ON_CLASS_BAD : OFF_CLASS_OK);
+      }
+      if (okBtn && notOkBtn) {
+        okBtn.addEventListener('click', function () { effOk = true; paintEffButtons(); });
+        notOkBtn.addEventListener('click', function () { effOk = false; paintEffButtons(); });
+      }
+      const effSubmit = document.getElementById('eff-submit');
+      if (effSubmit) effSubmit.addEventListener('click', function () {
+        const note = document.getElementById('eff-note').value;
+        if (note.trim().length < 10) {
+          document.getElementById('eff-note-error').innerHTML = UI.errorBox(t('validation.min', { count: 10 }));
+          document.getElementById('eff-note-hint').classList.add('hidden');
+          return;
+        }
+        const result = QU.verifyEffectiveness(nc.id, effOk, note.trim());
+        if (result.ok) {
+          UI.notify(effOk ? t('effectiveness.closed', { code: nc.code }) : t('effectiveness.reopened'), effOk ? 'success' : 'warning');
+        } else {
+          UI.notify(result.reason === 'openActions' ? t('effectiveness.blockedOpen', { count: result.pending }) : t('effectiveness.blockedNoActions'), 'error');
+        }
+        window.renderPage();
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

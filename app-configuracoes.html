@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Configurações — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let activeTab = 0;
+    const ICON_CHOICES = ['factory', 'briefcase', 'truck', 'wrench', 'shield-check', 'users', 'package', 'sliders'];
+    let newProcess = { name: '', ownerId: null, icon: 'factory' };
+
+    window.onTabChange = function (index) { activeTab = index; };
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc, control = UI.control;
+      UI.setTitle(t('settings.pageTitle'));
+
+      const st = QU.get();
+      const user = Auth.getUser() || { name: '', email: '', role: '' };
+      if (newProcess.ownerId === null) newProcess.ownerId = st.people[0] ? st.people[0].id : 1;
+
+      // ---- Perfil ----
+      const initials = (user.name || '?').split(' ').slice(0, 2).map(function (w) { return (w[0] || '').toUpperCase(); }).join('');
+      const profilePanel =
+        '<div class="surface-card max-w-2xl rounded-2xl border p-6">' +
+        '<div class="flex items-center gap-4"><span class="flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-500 text-xl font-bold text-white">' + esc(initials) + '</span>' +
+        '<div class="min-w-0"><p class="text-lg font-semibold text-heading">' + esc(user.name || t('common.guest')) + '</p><p class="truncate text-sm text-muted">' + esc(user.email || '') + '</p></div></div>' +
+        '<form id="profile-form" class="mt-6 grid gap-4 sm:grid-cols-2">' +
+        UI.field(t('settings.name'), 's-name', '<input id="s-name" value="' + esc(user.name) + '" class="' + control + '"/>') +
+        UI.field(t('settings.email'), 's-email', '<input id="s-email" type="email" value="' + esc(user.email) + '" class="' + control + '"/>') +
+        '<div class="sm:col-span-2">' + UI.field(t('settings.role'), 's-role', '<input id="s-role" value="' + esc(user.role) + '" class="' + control + '"/>') + '</div>' +
+        '<div class="sm:col-span-2"><button type="submit" class="focus-ring inline-flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' +
+        icon('check', { size: 16 }) + t('common.save') + '</button></div></form></div>';
+
+      // ---- Organização ----
+      const org = st.organization;
+      const orgPanel =
+        '<div class="surface-card max-w-3xl rounded-2xl border p-6"><form id="org-form" class="grid gap-4 sm:grid-cols-2">' +
+        UI.field(t('settings.orgName'), 'org-name', '<input id="org-name" value="' + esc(org.name) + '" class="' + control + '"/>') +
+        UI.field(t('settings.orgDoc'), 'org-doc', '<input id="org-doc" value="' + esc(org.cnpj) + '" class="' + control + '"/>') +
+        UI.field(t('settings.orgSite'), 'org-site', '<input id="org-site" value="' + esc(org.site) + '" class="' + control + '"/>') +
+        UI.field(t('settings.orgUnit'), 'org-unit', '<input id="org-unit" value="' + esc(org.unit) + '" class="' + control + '"/>') +
+        '<div class="sm:col-span-2">' + UI.field(t('settings.orgScope'), 'org-scope', '<textarea id="org-scope" rows="3" class="' + control + '">' + esc(org.scope) + '</textarea>') + '</div>' +
+        UI.field(t('settings.policyVersion'), 'org-policy', '<input id="org-policy" value="' + esc(org.policyVersion) + '" class="' + control + '"/>') +
+        UI.field(t('settings.qualityLead'), 'org-lead', '<select id="org-lead" class="' + control + '">' + st.people.map(function (p) { return '<option value="' + p.id + '" ' + (p.id === org.qualityLeadId ? 'selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select>') +
+        '<div class="sm:col-span-2"><button type="submit" class="focus-ring inline-flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' +
+        icon('check', { size: 16 }) + t('common.save') + '</button></div></form></div>';
+
+      // ---- Processos ----
+      const processCards = st.processes.map(function (process) {
+        const owner = Query.personById(st.people, process.ownerId);
+        return '<li class="surface-card rounded-2xl border p-5"><div class="flex items-start justify-between gap-3">' +
+          '<div class="flex min-w-0 items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style="background-color:' + process.color + '1f;color:' + process.color + '">' +
+          icon(process.icon, { size: 18 }) + '</span><div class="min-w-0"><p class="text-sm font-semibold text-heading">' + esc(process.name) + '</p><p class="mt-0.5 text-xs text-muted">' + esc(process.slug) + '</p></div></div>' +
+          '<button type="button" data-remove-process="' + process.id + '" aria-label="' + esc(t('common.delete')) + '" class="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-themed text-muted transition hover:text-error-500">' + icon('trash', { size: 14 }) + '</button></div>' +
+          '<label class="mt-4 mb-1.5 block text-xs font-medium text-muted" for="owner-' + process.id + '">' + t('settings.processOwner') + '</label>' +
+          '<div class="flex items-center gap-2">' + UI.avatar(owner && owner.avatar, owner && owner.name, 'sm') +
+          '<select id="owner-' + process.id + '" data-process-owner="' + process.id + '" class="' + control + '">' + st.people.map(function (p) { return '<option value="' + p.id + '" ' + (p.id === process.ownerId ? 'selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div></li>';
+      }).join('');
+
+      const processPanel =
+        '<div class="space-y-6"><div class="surface-card rounded-2xl border p-5"><h3 class="text-sm font-semibold text-heading">' + t('settings.newProcess') + '</h3>' +
+        '<div class="mt-4 grid gap-4 sm:grid-cols-3">' +
+        '<div class="sm:col-span-1">' + UI.field(t('settings.processName'), 'proc-name', '<input id="proc-name" value="' + esc(newProcess.name) + '" placeholder="' + esc(t('settings.processPlaceholder')) + '" class="' + control + '"/>') + '</div>' +
+        UI.field(t('settings.processOwner'), 'proc-owner', '<select id="proc-owner" class="' + control + '">' + st.people.map(function (p) { return '<option value="' + p.id + '" ' + (p.id === newProcess.ownerId ? 'selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select>') +
+        UI.field(t('settings.processIcon'), 'proc-icon', '<select id="proc-icon" class="' + control + '">' + ICON_CHOICES.map(function (i) { return '<option value="' + i + '" ' + (i === newProcess.icon ? 'selected' : '') + '>' + i + '</option>'; }).join('') + '</select>') +
+        '</div><button type="button" id="add-process" ' + (newProcess.name.trim().length < 3 ? 'disabled' : '') + ' class="focus-ring mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600 disabled:opacity-50">' +
+        icon('plus', { size: 16 }) + t('settings.addProcess') + '</button></div>' +
+        '<ul class="grid gap-4 md:grid-cols-2">' + processCards + '</ul></div>';
+
+      // ---- Normas ----
+      const standardsPanel = '<div class="space-y-4">' + st.standards.map(function (standard) {
+        return '<div class="surface-card rounded-2xl border p-5"><div class="flex flex-wrap items-center gap-3">' +
+          '<span class="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15">' + icon('book', { size: 20 }) + '</span>' +
+          '<div class="min-w-0"><h3 class="text-sm font-semibold text-heading">' + esc(standard.code) + '</h3><p class="text-xs text-muted">' + esc(standard.name) + '</p></div>' +
+          UI.badge(t('settings.clauseCount', { count: standard.clauses.length }), 'gray') + '</div>' +
+          '<div class="mt-4 flex flex-wrap gap-2">' + standard.clauses.map(function (clause) {
+            return '<span title="' + esc(clause.title) + '" class="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1 text-xs text-muted">' +
+              '<span class="font-semibold text-body">' + esc(clause.code) + '</span><span class="hidden max-w-[12rem] truncate sm:inline">' + esc(clause.title) + '</span></span>';
+          }).join('') + '</div></div>';
+      }).join('') + '</div>';
+
+      // ---- Aparência ----
+      const languages = I18n.LANGUAGES.map(function (l) {
+        const active = UI.lang() === l.code;
+        return '<button type="button" data-set-lang="' + l.code + '" class="flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium transition ' +
+          (active ? 'border-brand-500 bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400' : 'border-themed text-body hover:text-heading') + '"><span>' + l.flag + '</span>' + l.label + '</button>';
+      }).join('');
+
+      const appearancePanel =
+        '<div class="max-w-2xl space-y-6">' +
+        '<div class="surface-card rounded-2xl border p-5"><div class="flex items-start justify-between gap-4"><div class="min-w-0">' +
+        '<h3 class="text-sm font-semibold text-heading">' + t('settings.darkMode') + '</h3><p class="mt-0.5 text-xs text-muted">' + t('settings.darkModeHint') + '</p></div>' +
+        UI.switchToggle(UIState.get().darkMode, 'id="toggle-dark-mode"') + '</div></div>' +
+        '<div class="surface-card rounded-2xl border p-5"><h3 class="text-sm font-semibold text-heading">' + t('settings.language') + '</h3><p class="mt-0.5 text-xs text-muted">' + t('settings.languageHint') + '</p>' +
+        '<div class="mt-4 grid gap-2 sm:grid-cols-3">' + languages + '</div></div>' +
+        '<div class="rounded-2xl border border-error-200 p-5 dark:border-error-500/30"><h3 class="text-sm font-semibold text-heading">' + t('settings.resetTitle') + '</h3>' +
+        '<p class="mt-0.5 text-xs text-muted">' + t('settings.resetHint') + '</p>' +
+        '<button type="button" id="reset-data" class="focus-ring mt-4 inline-flex h-10 items-center gap-2 rounded-lg border border-error-300 px-4 text-sm font-medium text-error-600 transition hover:bg-error-50 dark:border-error-500/40 dark:text-error-500 dark:hover:bg-error-500/10">' +
+        icon('refresh-cw', { size: 16 }) + t('settings.reset') + '</button></div>' +
+        '<div class="surface-card rounded-2xl border p-5"><h3 class="text-sm font-semibold text-heading">' + t('settings.rolesTitle') + '</h3>' +
+        '<ul class="mt-4 space-y-2">' + st.roles.map(function (role) {
+          return '<li class="flex items-center justify-between gap-3 rounded-lg border border-themed px-3 py-2"><span class="text-sm text-body">' + esc(role.name) + '</span>' +
+            '<span class="text-xs text-muted">' + t('trainings.headcount', { count: st.people.filter(function (p) { return p.roleId === role.id; }).length }) + '</span></li>';
+        }).join('') + '</ul>' +
+        '<p class="mt-3 text-xs text-muted">' + t('settings.rolesHint', { role: (Query.roleById(st.roles, 1) || {}).name || '' }) + '</p></div></div>';
+
+      const header = UI.pageHeader({
+        title: t('settings.pageTitle'),
+        subtitle: t('settings.pageSubtitle'),
+        crumbs: [{ label: t('brand'), href: 'app.html', icon: 'shield-check' }, { label: t('settings.pageTitle') }],
+      });
+
+      document.getElementById('page').innerHTML = header + UI.tabs([
+        { label: t('settings.tabs.profile'), icon: 'user', content: profilePanel },
+        { label: t('settings.tabs.organization'), icon: 'building', content: orgPanel },
+        { label: t('settings.tabs.processes'), icon: 'factory', content: processPanel },
+        { label: t('settings.tabs.standards'), icon: 'book', content: standardsPanel },
+        { label: t('settings.tabs.appearance'), icon: 'sliders', content: appearancePanel },
+      ], activeTab);
+
+      document.getElementById('profile-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        Auth.updateProfile({
+          name: document.getElementById('s-name').value,
+          email: document.getElementById('s-email').value,
+          role: document.getElementById('s-role').value,
+        });
+        UI.notify(t('settings.savedProfile'), 'success');
+        Layout.updateTopbar();
+      });
+
+      document.getElementById('org-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        QU.updateOrganization({
+          name: document.getElementById('org-name').value,
+          cnpj: document.getElementById('org-doc').value,
+          site: document.getElementById('org-site').value,
+          unit: document.getElementById('org-unit').value,
+          scope: document.getElementById('org-scope').value,
+          policyVersion: document.getElementById('org-policy').value,
+          qualityLeadId: Number(document.getElementById('org-lead').value),
+        });
+        UI.notify(t('settings.savedOrg'), 'success');
+      });
+
+      const procName = document.getElementById('proc-name');
+      const procOwner = document.getElementById('proc-owner');
+      const procIcon = document.getElementById('proc-icon');
+      procName.addEventListener('input', function () {
+        newProcess.name = procName.value;
+        document.getElementById('add-process').disabled = newProcess.name.trim().length < 3;
+      });
+      procOwner.addEventListener('change', function () { newProcess.ownerId = Number(procOwner.value); });
+      procIcon.addEventListener('change', function () { newProcess.icon = procIcon.value; });
+
+      document.getElementById('add-process').addEventListener('click', function () {
+        if (newProcess.name.trim().length < 3) return;
+        QU.addProcess({ name: newProcess.name.trim(), ownerId: newProcess.ownerId, color: '#465fff', icon: newProcess.icon, description: '' });
+        UI.notify(t('settings.processAdded'), 'success');
+        newProcess = { name: '', ownerId: st.people[0] ? st.people[0].id : 1, icon: 'factory' };
+        window.renderPage();
+      });
+
+      document.querySelectorAll('[data-remove-process]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          QU.removeProcess(Number(btn.getAttribute('data-remove-process')));
+          UI.notify(t('settings.processRemoved'), 'warning');
+          window.renderPage();
+        });
+      });
+      document.querySelectorAll('[data-process-owner]').forEach(function (select) {
+        select.addEventListener('change', function () {
+          QU.updateProcess(Number(select.getAttribute('data-process-owner')), { ownerId: Number(select.value) });
+        });
+      });
+
+      const darkToggle = document.getElementById('toggle-dark-mode');
+      if (darkToggle) darkToggle.addEventListener('click', function () {
+        UIState.toggleDarkMode();
+        Layout.updateTopbar();
+        window.renderPage();
+      });
+
+      document.querySelectorAll('[data-set-lang]').forEach(function (btn) {
+        btn.addEventListener('click', function () { I18n.setLang(btn.getAttribute('data-set-lang')); });
+      });
+
+      const resetBtn = document.getElementById('reset-data');
+      if (resetBtn) resetBtn.addEventListener('click', function () {
+        QU.reset();
+        UI.notify(t('settings.resetDone'), 'success');
+        window.renderPage();
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

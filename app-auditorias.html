@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Auditorias — Conforme</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/qu.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const AUDIT_RESULT_OPTIONS = ['conforme', 'nao-conforme', 'observacao', 'na'];
+    const AUDIT_OPTION_CLASS = {
+      conforme: 'border-success-500 bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-500',
+      'nao-conforme': 'border-error-500 bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500',
+      observacao: 'border-warning-500 bg-warning-50 text-warning-700 dark:bg-warning-500/15 dark:text-warning-500',
+      na: 'border-gray-400 bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
+    };
+    let selectedId = null;
+
+    function auditChecklist(audit, ncs, readOnly) {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      return '<ul class="space-y-3">' + audit.items.map(function (item) {
+        const linked = item.ncId === null ? undefined : Query.ncById(ncs, item.ncId);
+        const options = AUDIT_RESULT_OPTIONS.map(function (option) {
+          const active = item.result === option;
+          return '<button type="button" data-result="' + option + '" data-item="' + item.id + '" ' + (readOnly ? 'disabled' : '') + ' aria-pressed="' + active + '" class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ' +
+            (active ? AUDIT_OPTION_CLASS[option] : 'border-themed text-muted hover:text-heading') + '">' + icon(UI.RESULT_ICON[option], { size: 13, strokeWidth: 2.2 }) + t('auditResults.' + option) + '</button>';
+        }).join('');
+        return '<li class="rounded-xl border p-4 ' + (item.result === 'nao-conforme' ? 'border-error-200 dark:border-error-500/30' : 'border-themed') + '">' +
+          '<div class="min-w-0 flex-1"><span class="inline-flex items-center gap-1.5 rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-700 dark:bg-gray-800 dark:text-gray-300">' +
+          icon('book', { size: 11 }) + esc(item.requirement) + '</span>' +
+          '<p class="mt-2 text-sm font-medium text-heading">' + esc(item.question) + '</p></div>' +
+          '<div class="mt-3 flex flex-wrap gap-2">' + options + '</div>' +
+          '<div class="mt-3"><label class="mb-1.5 block text-xs font-medium text-muted" for="item-note-' + item.id + '">' + t('audits.itemNote') + '</label>' +
+          '<textarea id="item-note-' + item.id + '" data-note="' + item.id + '" rows="2" ' + (readOnly ? 'disabled' : '') + ' placeholder="' + esc(t('audits.itemNotePlaceholder')) + '" class="focus-ring w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-body placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-60">' + esc(item.note) + '</textarea></div>' +
+          (linked ? '<a href="app-nc.html?id=' + linked.id + '" class="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-error-300 bg-error-50/60 px-3 py-2 text-xs transition hover:border-error-500 dark:border-error-500/40 dark:bg-error-500/10">' +
+            icon('link', { size: 13, className: 'text-error-500' }) + '<span class="font-semibold text-error-600 dark:text-error-500">' + esc(linked.code) + '</span>' +
+            '<span class="min-w-0 flex-1 truncate text-muted">' + esc(linked.title) + '</span>' + UI.ncStatusPill(linked.status) + '</a>' : '') +
+          '</li>';
+      }).join('') + '</ul>';
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('audits.pageTitle'));
+
+      const st = QU.get();
+      const now = new Date();
+
+      const ordered = st.audits.slice().sort(function (a, b) {
+        const aDone = a.doneAt !== null ? 1 : 0;
+        const bDone = b.doneAt !== null ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return a.plannedFor < b.plannedFor ? -1 : 1;
+      });
+
+      if (selectedId === null) selectedId = ordered[0] ? ordered[0].id : 0;
+      const selected = st.audits.find(function (a) { return a.id === selectedId; }) || ordered[0];
+
+      const done = st.audits.filter(function (a) { return a.doneAt !== null; }).length;
+      const overdue = st.audits.filter(function (a) { return Query.auditState(a, now) === 'atrasada'; }).length;
+      const findings = st.audits.reduce(function (sum, a) { return sum + Query.auditTally(a).naoConforme; }, 0);
+
+      const header = UI.pageHeader({
+        title: t('audits.pageTitle'),
+        subtitle: t('audits.pageSubtitle'),
+        crumbs: [{ label: t('brand'), href: 'app.html', icon: 'shield-check' }, { label: t('audits.pageTitle') }],
+      });
+
+      const kpis = '<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">' +
+        UI.kpiCard({ title: t('audits.planned'), value: st.audits.length, icon: 'calendar', accent: 'brand' }) +
+        UI.kpiCard({ title: t('audits.done'), value: done, icon: 'clipboard-check', accent: 'success' }) +
+        UI.kpiCard({ title: t('audits.overdue'), value: overdue, icon: 'alert-triangle', accent: overdue > 0 ? 'error' : 'success' }) +
+        UI.kpiCard({ title: t('audits.findings'), value: findings, icon: 'alert-circle', accent: 'warning', hint: t('audits.findingsHint') }) +
+        '</div>';
+
+      const programme = ordered.map(function (audit) {
+        const state = Query.auditState(audit, now);
+        const tally = Query.auditTally(audit);
+        const progress = Math.round(Query.auditProgress(audit) * 100);
+        const active = selected && selected.id === audit.id;
+        return '<button type="button" data-select-audit="' + audit.id + '" class="surface-card w-full rounded-2xl border p-4 text-left transition ' +
+          (active ? 'border-brand-500 shadow-theme-sm' : 'border-themed hover:border-brand-300') + '">' +
+          '<div class="flex flex-wrap items-center justify-between gap-2"><span class="text-xs font-semibold text-brand-500">' + esc(audit.code) + '</span>' + UI.auditStatePill(state) + '</div>' +
+          '<p class="mt-2 line-clamp-2 text-sm font-medium text-heading">' + esc(audit.scope) + '</p>' +
+          '<p class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">' +
+          '<span class="inline-flex items-center gap-1">' + icon('book', { size: 12 }) + esc(audit.standard) + '</span>' +
+          '<span class="inline-flex items-center gap-1">' + icon('calendar', { size: 12 }) + UI.fmtDate(audit.doneAt || audit.plannedFor) + '</span></p>' +
+          '<div class="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800"><span class="block h-full rounded-full ' + (audit.doneAt ? 'bg-success-500' : 'bg-brand-500') + '" style="width:' + progress + '%"></span></div>' +
+          '<p class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">' +
+          '<span>' + t('audits.progress', { done: audit.items.length - tally.pendente, total: audit.items.length }) + '</span>' +
+          (tally.naoConforme > 0 ? '<span class="font-medium text-error-500">' + t('audits.ncCount', { count: tally.naoConforme }) + '</span>' : '') + '</p></button>';
+      }).join('');
+
+      let detail;
+      if (!selected) {
+        detail = '<div class="surface-card rounded-2xl border">' + UI.emptyState({ icon: 'clipboard-check', title: t('audits.emptyTitle'), description: t('audits.emptyDesc') }) + '</div>';
+      } else {
+        const tally = Query.auditTally(selected);
+        const done2 = selected.doneAt !== null;
+        const canComplete = Query.auditComplete(selected);
+        const actionBtn = !done2
+          ? '<button type="button" id="audit-complete" ' + (canComplete ? '' : 'disabled title="' + esc(t('audits.blockedHint')) + '"') + ' class="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-success-500 px-4 text-sm font-medium text-white transition hover:bg-success-600 disabled:cursor-not-allowed disabled:opacity-50">' + icon('check', { size: 16 }) + t('audits.complete') + '</button>'
+          : '<button type="button" id="audit-reopen" class="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border border-themed px-4 text-sm font-medium text-body transition hover:text-heading">' + icon('refresh-cw', { size: 16 }) + t('audits.reopen') + '</button>';
+
+        const auditor = Query.personById(st.people, selected.auditorId);
+
+        detail = '<div class="surface-card rounded-2xl border"><header class="border-b border-themed p-5">' +
+          '<div class="flex flex-wrap items-start justify-between gap-3"><div class="min-w-0">' +
+          '<div class="flex flex-wrap items-center gap-2"><h2 class="text-lg font-semibold text-heading">' + esc(selected.code) + '</h2>' + UI.auditStatePill(Query.auditState(selected, now)) + '</div>' +
+          '<p class="mt-1.5 text-sm text-muted">' + esc(selected.scope) + '</p></div>' + actionBtn + '</div>' +
+          '<dl class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">' +
+          '<div class="rounded-xl border border-themed px-3 py-2"><dt class="text-xs text-muted">' + t('audits.standard') + '</dt><dd class="mt-0.5 text-sm font-medium text-heading">' + esc(selected.standard) + '</dd></div>' +
+          '<div class="rounded-xl border border-themed px-3 py-2"><dt class="text-xs text-muted">' + t('audits.auditor') + '</dt><dd class="mt-0.5 inline-flex items-center gap-2 text-sm font-medium text-heading">' +
+          UI.avatar(auditor && auditor.avatar, auditor && auditor.name, 'xs') + '<span class="truncate">' + esc(auditor ? auditor.name : '—') + '</span></dd></div>' +
+          '<div class="rounded-xl border border-themed px-3 py-2"><dt class="text-xs text-muted">' + (selected.doneAt ? t('audits.doneAt') : t('audits.plannedFor')) + '</dt>' +
+          '<dd class="mt-0.5 text-sm font-medium text-heading">' + UI.fmtDate(selected.doneAt || selected.plannedFor) + '</dd>' +
+          (selected.doneAt === null ? '<dd class="mt-0.5 text-xs text-muted">' + (Query.daysUntil(selected.plannedFor, now) < 0 ? t('audits.lateBy', { count: -Query.daysUntil(selected.plannedFor, now) }) : t('audits.inDays', { count: Query.daysUntil(selected.plannedFor, now) })) + '</dd>' : '') + '</div>' +
+          '<div class="rounded-xl border border-themed px-3 py-2"><dt class="text-xs text-muted">' + t('audits.processes') + '</dt><dd class="mt-0.5 flex flex-wrap gap-1">' +
+          selected.processIds.map(function (pid) { return '<span class="text-sm font-medium text-heading">' + esc((Query.processById(st.processes, pid) || {}).name || '—') + '</span>'; }).join('') + '</dd></div></dl>' +
+          '<p class="mt-4 flex items-start gap-2 rounded-xl border border-dashed border-themed p-3 text-xs text-muted">' + icon('info', { size: 14, className: 'mt-0.5 shrink-0 text-brand-500' }) + t('audits.ncRule') + '</p></header>' +
+          '<div class="p-5"><div class="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">' +
+          '<span class="text-success-600">' + t('audits.tallyConforme', { count: tally.conforme }) + '</span>' +
+          '<span class="text-error-500">' + t('audits.tallyNao', { count: tally.naoConforme }) + '</span>' +
+          '<span class="text-warning-600">' + t('audits.tallyObs', { count: tally.observacao }) + '</span>' +
+          '<span class="text-muted">' + t('audits.tallyNa', { count: tally.na }) + '</span>' +
+          '<span class="text-muted">' + t('audits.tallyPendente', { count: tally.pendente }) + '</span></div>' +
+          auditChecklist(selected, st.ncs, done2) +
+          (Query.ncsOfAudit(st.ncs, selected.id).length > 0 ? '<p class="mt-5 text-xs text-muted">' + t('audits.linkedNcs', { count: Query.ncsOfAudit(st.ncs, selected.id).length }) + '</p>' : '') +
+          '</div></div>';
+      }
+
+      document.getElementById('page').innerHTML = header + kpis +
+        '<div class="mt-6 grid gap-6 xl:grid-cols-3">' +
+        '<section class="min-w-0 space-y-3 xl:col-span-1"><h2 class="text-sm font-semibold text-heading">' + t('audits.programme') + '</h2>' + programme + '</section>' +
+        '<section class="min-w-0 xl:col-span-2">' + detail + '</section></div>';
+
+      document.querySelectorAll('[data-select-audit]').forEach(function (btn) {
+        btn.addEventListener('click', function () { selectedId = Number(btn.getAttribute('data-select-audit')); window.renderPage(); });
+      });
+
+      const completeBtn = document.getElementById('audit-complete');
+      if (completeBtn) completeBtn.addEventListener('click', function () {
+        const result = QU.completeAudit(selected.id);
+        if (result.ok) UI.notify(t('audits.completed', { code: selected.code }), 'success');
+        else if (result.reason === 'pendingItems') UI.notify(t('audits.blockedPending', { count: result.pending }), 'error');
+        window.renderPage();
+      });
+      const reopenBtn = document.getElementById('audit-reopen');
+      if (reopenBtn) reopenBtn.addEventListener('click', function () {
+        QU.reopenAudit(selected.id);
+        UI.notify(t('audits.reopened'), 'warning');
+        window.renderPage();
+      });
+
+      document.querySelectorAll('[data-result]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const itemId = Number(btn.getAttribute('data-item'));
+          const result = btn.getAttribute('data-result');
+          // Lê a nota direto do textarea (não do objeto `selected` capturado no
+          // início do render): assim marcar o resultado não apaga uma nota que
+          // a pessoa já digitou mas ainda não perdeu o foco do campo.
+          const noteEl = document.getElementById('item-note-' + itemId);
+          const item = selected.items.find(function (i) { return i.id === itemId; });
+          const note = noteEl ? noteEl.value : (item ? item.note : '');
+          const change = QU.setAuditItemResult(selected.id, itemId, result, note);
+          if (change.createdNcId !== null) {
+            const created = QU.get().ncs.find(function (n) { return n.id === change.createdNcId; });
+            UI.notify(t('audits.ncCreated', { code: created ? created.code : '' }), 'warning');
+          }
+          if (change.removedNcId !== null) UI.notify(t('audits.ncRemoved'), 'success');
+          if (change.keptNcId !== null) UI.notify(t('audits.ncKept'), 'warning');
+          window.renderPage();
+        });
+      });
+      document.querySelectorAll('[data-note]').forEach(function (textarea) {
+        // Grava a cada tecla (sem redesenhar a página): assim o botão de
+        // resultado, se clicado em seguida, sempre vê a nota mais recente.
+        textarea.addEventListener('input', function () {
+          const itemId = Number(textarea.getAttribute('data-note'));
+          const item = selected.items.find(function (i) { return i.id === itemId; });
+          if (item) {
+            QU.setAuditItemResult(selected.id, itemId, item.result, textarea.value);
+            item.note = textarea.value;
+          }
+        });
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>
